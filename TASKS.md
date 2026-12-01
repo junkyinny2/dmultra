@@ -281,7 +281,10 @@ checkboxes are stale, so this list is the live version)
 - [ ] Reduce the 80-warning baseline (`cargo check` warnings are stable, not growing).
 - [ ] `README.md` still says "RSS feeds" and lists RSS as a feature; there is no RSS
       code in `src/` (AGENTS.md forbids it). Fix the README or re-add RSS deliberately.
-- [ ] Re-sync `PARITY_PLAN.md` checkboxes with what `PROGRESS.md` says shipped.
+- [x] Re-sync `PARITY_PLAN.md` checkboxes with what `PROGRESS.md` says shipped -
+      done 2026-11-30: phases 2-8 marks and the parity matrix now reflect
+      v0.032-v0.038 (pre-change snapshot at `C:\dmultra-backup-20261130-192602`).
+      Marks are `[x]` shipped / `[~]` partial / `[ ]` still missing per `TASKS.md` P1.
 - [x] Give `checkpoint.ps1` a `test` mode that runs `cargo test` + `node --test` and
       prints one pass/fail line, so a milestone check is one command - done, and it
       runs the drag harness too (`.\checkpoint.ps1 test -StopApp`, exit 0 = green).

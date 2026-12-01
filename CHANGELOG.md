@@ -7,6 +7,10 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
+- 2026-11-30: `PARITY_PLAN.md` re-synced with `PROGRESS.md` - phases 2-8 checkboxes and
+  the parity matrix now show what actually shipped in v0.032-v0.038. Documentation only,
+  no code change, so no version bump/tag. Pre-change snapshot:
+  `C:\dmultra-backup-20261130-192602`.
 - The manual `chrome://extensions` -> Reload from v0.075 is still the only outstanding
   user-side step (the deployed `content.js` is byte-identical to the repo copy).
 

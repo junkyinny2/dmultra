@@ -2,8 +2,14 @@
 
 Goal: every user-visible IDM setting and feature exists in DM Ultra, implemented
 mostly in Rust, with one GitHub release per phase. Reference material lives in
-`idm-ghidra-decompile/` (registry layout, per-host `MCN` limits, command-line
-tables, proxy settings, speed limiter keys).
+`reference/idm-ghidra-decompile/` (registry layout, per-host `MCN` limits,
+command-line tables, proxy settings, speed limiter keys).
+
+> **Re-synced 2026-11-30** against `PROGRESS.md` (the source of truth for what
+> shipped) plus targeted code checks. Before this pass the phase checkboxes and
+> matrix below were badly stale: phases 2-8 were all unchecked though
+> v0.032-v0.038 shipped most of that work. Marks now: `[x]` shipped, `[~]`
+> partial, `[ ]` still missing (the live work list is `TASKS.md` P1).
 
 Legend: `[x]` done · `[~]` partial · `[ ]` missing.
 
@@ -65,87 +71,87 @@ Legend: `[x]` done · `[~]` partial · `[ ]` missing.
 
 ## Phase 2 — Finishing touches (v0.032)
 
-- [ ] Completion sound selection (system scheme + custom `.wav` path)
+- [x] Completion sound selection (system scheme + custom `.wav` path) - v0.032
 - [ ] Toast/notification parity: click focuses the download, actions in-place
-- [ ] "Download complete" dialog parity (open file / open folder / close)
-- [ ] Refresh download address (re-probe changed URLs, `url_history`)
-- [ ] Clipboard parity: exclusions, "do not monitor this host", paste-and-go
-- [ ] Auto-shutdown queue drain ("wait for queue" semantics for power actions)
+- [~] "Download complete" dialog parity (Open / Open Folder / Close shipped v0.074; richer actions owed)
+- [~] Refresh download address (settings + UI shipped v0.032; automatic re-probe of changed URLs still owed)
+- [~] Clipboard parity (file-type + HEAD capture done; per-site exclusion and paste-and-go owed)
+- [x] Auto-shutdown queue drain ("wait for queue" semantics for power actions) - `post_wait_queue`, v0.031
 
 ## Phase 3 — Data, batch, per-host limits (v0.033)
 
-- [ ] Import/export download list (`.dlc`-style text format + JSON)
-- [ ] Batch download with wildcards (`file[01-20].zip`, `{a,b}` alternation)
-- [ ] Per-host connection limits (`HKCU\...\MCN\<host>` → `host_connections`)
-- [ ] Global/per-download temp directory, "move temp files" maintenance
+- [~] Import/export download list (JSON shipped v0.033; `.dlc`-style text format still owed)
+- [x] Batch download with wildcards (`file[01-20].zip`, `{a,b}` alternation) - v0.033
+- [x] Per-host connection limits (`HKCU\...\MCN\<host>` -> `host_connections`) - v0.032/v0.033
+- [~] Global/per-download temp directory (`temp-dir` config exists); "move temp files" maintenance owed
 - [ ] Queue export/import parity, queue ordering parity
 
 ## Phase 4 — Connection + protocol parity (v0.034)
 
-- [ ] Cookie handoff from the browser extension (`DownloadRec.cookies`)
-- [ ] Referer + per-download User-Agent applied by the engine
-- [ ] Proxy: PAC URL, proxy-from-IE (`CSystemProxySettings2`), auth persistence
-- [ ] FTP parity: resume, directory listing, passive/active switch
-- [ ] HTTP/2, keep-alive tuning, `Range` fallbacks, 416 recovery parity
+- [x] Cookie handoff from the browser extension (`DownloadRec.cookies`) - v0.034
+- [x] Referer + per-download User-Agent applied by the engine - v0.034
+- [~] Proxy: PAC URL + proxy-from-IE (`CSystemProxySettings2`) shipped v0.038; auth persistence owed
+- [~] FTP parity: resume + PASV done; directory listing and active-mode switch owed
+- [~] HTTP/1.x resume (`Range`/`If-Range`) done; HTTP/2 and keep-alive tuning owed
 
 ## Phase 5 — Browser parity (v0.035)
 
-- [ ] Extension panel: per-link actions, "Download all links", media list
-- [ ] Site Grabber parity: depth, filters, project save/resume
-- [ ] Video sniffing parity: MSE segment capture, per-site rules
-- [ ] Native messaging robustness: reconnect, multi-profile, Firefox manifest
-- [ ] Browser integration self-check in Options → Doctor
+- [~] Extension panel: link + media capture done (v0.035); per-link actions and "Download all links" owed
+- [~] Site Grabber parity: basic crawl (`grabber.rs`); depth, filters, project save/resume owed
+- [~] Video sniffing parity: overlay + heartbeat done (v0.040/v0.075); MSE segment capture, per-site rules owed
+- [~] Native messaging robustness (v0.035); reconnect, multi-profile, Firefox manifest owed
+- [~] Options -> Doctor: integration install/remove + diagnostics present (`options.rs`); full self-check (extension / NM host / registry status) owed
 
 ## Phase 6 — Video / DASH (v0.036)
 
-- [ ] DASH (`.mpd`) manifest parsing, representation selection, quality list
-- [ ] Built-in fMP4 remux (separate audio+video → single MP4)
-- [ ] Optional FFmpeg path for TS/audio conversion (`Settings.ffmpeg_path`)
-- [ ] Quality/mux fields surfaced in the File Info dialog and progress window
+- [~] DASH (`.mpd`) manifest parsing + download done (v0.036, `dash.rs`); representation-selection UI owed
+- [ ] Built-in fMP4 remux (separate audio+video -> single MP4) - only the FFmpeg path exists today
+- [x] Optional FFmpeg path for TS/audio conversion (`Settings.ffmpeg_path`) - v0.036/v0.038
+- [~] Quality/mux fields partly surfaced in File Info / progress window
 - [ ] Subtitle/audio track selection parity
 
 ## Phase 7 — RTSP / live / scheduler / dial-up (v0.037)
 
-- [ ] RTSP (`rtsp://`, `rtsps://`) receive + write (RTP/RTCP, SDP parsing)
-- [ ] Live stream recording with stop conditions (size/time/manual)
-- [ ] Scheduler parity: multiple windows, queue chaining, on-finish actions
+- [x] RTSP (`rtsp://`, `rtsps://`) receive + write (interleaved RTP over TCP) - v0.037, `rtsp.rs`
+- [~] Live stream recording: recording works; richer stop conditions (size/time/manual) owed
+- [~] Scheduler parity: single-window scheduling + on-finish done (v0.031, `queue.rs`); multiple windows, queue chaining owed
 - [ ] Dial-up: connection selection, auto-dial, hang-up after completion
-- [ ] `mms://` → HTTP fallback with the documented "not supported" error
+- [x] `mms://` -> HTTP fallback with the documented "not supported" error - v0.037
 
 ## Phase 8 — FTP/proxy/language + audit (v0.038)
 
-- [ ] Localisation loader finalised; `locales/en.json` complete, English only
-- [ ] Full settings audit: every IDM registry key mapped or explicitly declined
-- [ ] Parity matrix verification pass, screenshots, regression sweep
+- [~] Localisation loader + `locales/en.json` shipped (v0.038); full string coverage owed (English only)
+- [x] Full settings audit: every IDM registry key mapped or explicitly declined - v0.038
+- [~] Parity matrix verification pass (this document, re-synced 2026-11-30); screenshots + regression sweep owed
 - [ ] Documentation: user guide + settings reference generated from code
 
 ---
 
-## Parity matrix (current)
+## Parity matrix (current, re-synced 2026-11-30)
 
-| IDM feature | DM Ultra today | Target phase |
+| IDM feature | DM Ultra today | Owed / target |
 |---|---|---|
 | Multi-connection download | Yes (up to 32) | — |
-| Per-host connection limit | No | 3 |
+| Per-host connection limit | Yes (`host_connections`) | — |
 | Speed limiter | Yes | — |
-| Scheduler / queues | Yes (basic) | 7 |
-| Post-download program | No | 1 |
-| Antivirus integration | No | 1 |
-| Shutdown/hibernate/sleep/exit | No | 1 |
-| Completion sounds | Yes (fixed) | 2 |
-| Import/export list | No | 3 |
-| Batch wildcards | No | 3 |
-| Cookies/referer/UA | Partial (referer only) | 4 |
-| PAC / IE proxy | No | 4 |
-| FTP download | Yes (basic) | 4 |
-| Site Grabber | Yes (basic) | 5 |
-| Browser extension | Yes (link + media) | 5 |
+| Scheduler / queues | Yes (single window + on-finish) | multiple windows, chaining (7) |
+| Post-download program | Yes (`postdownload.rs`) | — |
+| Antivirus integration | Yes | — |
+| Shutdown/hibernate/sleep/exit | Yes (countdown, `DMULTRA_TEST_NO_POWER`) | — |
+| Completion sounds | Yes (scheme + custom `.wav`) | — |
+| Import/export list | Yes (JSON) | `.dlc` text format (3) |
+| Batch wildcards | Yes | — |
+| Cookies/referer/UA | Yes (cookies + referer + per-download UA) | — |
+| PAC / IE proxy | Yes (PAC URL + proxy-from-IE) | auth persistence (4) |
+| FTP download | Yes (resume + PASV) | directory listing, active mode (4) |
+| Site Grabber | Yes (basic crawl) | depth, filters, save/resume (5) |
+| Browser extension | Yes (link + media, NMH) | panel actions, MSE sniffing (5) |
 | HLS VOD | Yes | — |
-| DASH | No | 6 |
-| fMP4 remux | No | 6 |
-| RTSP | No | 7 |
-| MMS | No (fallback only) | 7 |
-| Localisation | Loader only | 8 |
+| DASH | Yes (`.mpd` download) | selection UI, built-in remux (6) |
+| fMP4 remux | Partial (FFmpeg path only) | built-in remux (6) |
+| RTSP | Yes (interleaved RTP over TCP) | — |
+| MMS | Yes (HTTP fallback only) | — |
+| Localisation | Yes (loader + `en.json`) | full coverage, English only (8) |
 
 ## Risks
 
