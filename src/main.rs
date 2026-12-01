@@ -156,6 +156,20 @@ enum QueueCmd {
     Remove { name: String },
     /// Run a queue: process its downloads one at a time
     Run { name: String },
+    /// Export queues and their schedules to a JSON file
+    Export { file: PathBuf },
+    /// Import queues and schedules from a JSON file (merges; keeps existing)
+    Import { file: PathBuf },
+    /// Move a queue up or down in the ordering
+    Order {
+        name: String,
+        /// Move the queue one step earlier
+        #[arg(long)]
+        up: bool,
+        /// Move the queue one step later
+        #[arg(long)]
+        down: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -712,6 +726,41 @@ async fn run_cmd(st: Arc<Mutex<State>>, limiter: Arc<limiter::SpeedLimiter>, cmd
                     let _ = cancel_tx.send(true);
                 });
                 queue::run_queue(st.clone(), &name, limiter, cancel_rx).await?;
+            }
+            QueueCmd::Export { file } => {
+                let data = {
+                    let s = st.lock().await;
+                    s.export_queues_json()?
+                };
+                std::fs::write(&file, data)?;
+                println!("Exported queues to {}.", file.display());
+            }
+            QueueCmd::Import { file } => {
+                let data = std::fs::read_to_string(&file)?;
+                let mut s = st.lock().await;
+                let added = s.import_queues_json(&data)?;
+                s.save()?;
+                println!("Imported queues: {added} new; {} total.", s.queues.len());
+            }
+            QueueCmd::Order { name, up, down } => {
+                let delta = if up {
+                    -1
+                } else if down {
+                    1
+                } else {
+                    0
+                };
+                let mut s = st.lock().await;
+                if s.move_queue(&name, delta) {
+                    let pos = s.queues.iter().position(|q| q == &name).unwrap_or(0) + 1;
+                    let total = s.queues.len();
+                    s.save()?;
+                    println!("Moved queue {name:?} to position {pos} of {total}.");
+                } else {
+                    println!(
+                        "Queue {name:?} was not moved (unknown name, no direction, or already at the edge)."
+                    );
+                }
             }
         },
         Cmd::Schedule { cmd } => match cmd {

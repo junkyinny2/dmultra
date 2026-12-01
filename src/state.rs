@@ -587,6 +587,14 @@ pub fn state_path() -> PathBuf {
     state_dir().join("state.json")
 }
 
+/// Serializable bundle used to export/import the queue list and its schedules.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QueueBundle {
+    pub queues: Vec<String>,
+    pub schedules: Vec<crate::queue::Schedule>,
+}
+
 impl State {
     pub fn load() -> Result<State> {
         let path = state_path();
@@ -669,6 +677,105 @@ impl State {
             }
         }
         let _ = &mut self.trash;
+    }
+
+    /// Export the queue list + schedules as a JSON bundle (queue order preserved).
+    pub fn export_queues_json(&self) -> Result<String> {
+        let bundle = QueueBundle {
+            queues: self.queues.clone(),
+            schedules: self.schedules.clone(),
+        };
+        Ok(serde_json::to_string_pretty(&bundle)?)
+    }
+
+    /// Merge a JSON queue bundle into this state. Existing names are kept;
+    /// new queues are appended in file order. A schedule replaces any
+    /// same-named one. Returns the number of newly added queues, and always
+    /// ensures the main queue exists.
+    pub fn import_queues_json(&mut self, json: &str) -> Result<usize> {
+        let bundle: QueueBundle = serde_json::from_str(json).context("parsing queue bundle")?;
+        let mut added = 0usize;
+        for q in bundle.queues {
+            let q = q.trim().to_string();
+            if q.is_empty() || self.queues.iter().any(|x| x == &q) {
+                continue;
+            }
+            self.queues.push(q);
+            added += 1;
+        }
+        for sch in bundle.schedules {
+            self.schedules.retain(|x| x.queue != sch.queue);
+            self.schedules.push(sch);
+        }
+        if !self.queues.iter().any(|q| q == crate::queue::MAIN_QUEUE) {
+            self.queues.insert(0, crate::queue::MAIN_QUEUE.to_string());
+        }
+        Ok(added)
+    }
+
+    /// Move the named queue one step earlier (`delta < 0`) or later
+    /// (`delta > 0`) in the stored order. Returns true when it moved.
+    pub fn move_queue(&mut self, name: &str, delta: isize) -> bool {
+        let Some(i) = self.queues.iter().position(|q| q == name) else {
+            return false;
+        };
+        let j = i as isize + delta;
+        if j < 0 || j as usize >= self.queues.len() {
+            return false;
+        }
+        self.queues.swap(i, j as usize);
+        true
+    }
+}
+
+#[cfg(test)]
+mod queue_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn export_import_roundtrip_preserves_order_and_dedupes() {
+        let mut a = State::default();
+        a.queues = vec![
+            crate::queue::MAIN_QUEUE.to_string(),
+            "Night".to_string(),
+            "Day".to_string(),
+        ];
+        let json = a.export_queues_json().unwrap();
+
+        let mut b = State::default();
+        b.queues = vec![
+            crate::queue::MAIN_QUEUE.to_string(),
+            "Day".to_string(),
+        ];
+        let added = b.import_queues_json(&json).unwrap();
+        assert_eq!(added, 1, "only the missing queue (Night) is added");
+        assert_eq!(b.queues.len(), 3);
+        assert!(b.queues.iter().any(|q| q == "Night"));
+    }
+
+    #[test]
+    fn import_ensures_main_queue_and_parses_minimal_bundle() {
+        let mut s = State::default();
+        s.queues.clear();
+        let added = s.import_queues_json(r#"{"queues":["Only"]}"#).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(
+            s.queues.first().map(String::as_str),
+            Some(crate::queue::MAIN_QUEUE)
+        );
+        assert!(s.queues.iter().any(|q| q == "Only"));
+    }
+
+    #[test]
+    fn move_queue_reorders_and_stops_at_edges() {
+        let mut s = State::default();
+        s.queues = vec!["A".to_string(), "B".to_string(), "C".to_string()];
+        assert!(s.move_queue("B", -1));
+        assert_eq!(s.queues, vec!["B", "A", "C"]);
+        assert!(s.move_queue("A", 1));
+        assert_eq!(s.queues, vec!["B", "C", "A"]);
+        assert!(!s.move_queue("B", -1), "already first");
+        assert!(!s.move_queue("nope", 1), "unknown queue");
     }
 }
 

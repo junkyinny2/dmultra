@@ -1,7 +1,7 @@
 # DM Ultra
 
 A from-scratch, multi-threaded download manager written in Rust, with
-RSS feeds and webhooks. Original code; no license checks of any kind.
+webhooks. Original code; no license checks of any kind.
 
 ## GUI
 
@@ -12,7 +12,8 @@ launch the window:
   (double-click a row for the progress popout)
 - Whole-row selection, resizable/sortable columns, context menu
   (start, pause, open file/folder, copy URL, remove)
-- Toolbar: Add URL, Resume, Pause, Remove, Remove + delete file
+- Toolbar: Add URL, Start, Pause, Stop All, Resume All, Delete, Delete All,
+  Options, Scheduler
 - Queue picker with Start/Stop queue processing (sequential, one file
   at a time)
 - Speed limiter toggle + KB/s control
@@ -53,7 +54,6 @@ restarts via `state.json`.
   `socks` feature)
 - **Clipboard monitoring** â€” polls for links matching the default
   file-type list (`3GP 7Z ... R0* R1* ... ZIP`) and prompts
-- **RSS** â€” poll feeds and offer enclosures for download
 - **Webhooks** â€” POST notifications on download events
 
 ## Browser and clipboard capture
@@ -90,6 +90,7 @@ dmultra resume <id> [--later]       resume a download
 dmultra pause <id>                  mark paused
 dmultra remove <id> [--purge]       remove record (+parts, or +file)
 dmultra queue list|create|remove|run <name>
+dmultra queue export FILE | import FILE | order <name> --up|--down
 dmultra schedule show|set|clear      scheduler windows per queue
 dmultra limits show|on KBPS|off|quota MB H1 H2|quota-off
 dmultra config [key value]           settings (max-connections, temp-dir,
@@ -116,13 +117,15 @@ folder is migrated automatically.
 
 ## Not implemented
 
-- MMS/RTMP/HLS media protocols, HTTP/2, kernel network monitors, PAC,
-  dial-up, and cookie-store import.
-- Scheduler post-actions `hangup`/`shutdown`/`hibernate` are accepted
-  in the model but never executed automatically (safety).
-- GUI credentials entered in Add URL are not persisted across
-  restarts; URL-embedded `user:pass@host` credentials survive via the
-  record URL.
+- HTTP/2 and keep-alive tuning; a true MMS stack (MMS falls back to
+  HTTP/HTTPS). HLS VOD, DASH, and RTSP-over-TCP recording ARE supported.
+- Kernel network monitors, dial-up, and cookie-store import.
+- Built-in fMP4 remux without FFmpeg (an optional FFmpeg path is used for
+  TS/audio conversion).
+- Scheduler post-actions `hangup`/`shutdown`/`hibernate` are accepted in the
+  model but never executed automatically (safety; only `exit` runs).
+- GUI credentials entered in Add URL are not persisted across restarts;
+  URL-embedded `user:pass@host` credentials survive via the record URL.
 
 ## Tests
 

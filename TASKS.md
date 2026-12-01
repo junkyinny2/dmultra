@@ -262,7 +262,10 @@ checkboxes are stale, so this list is the live version)
 - [ ] "Download complete" dialog parity beyond the current Open / Open Folder / Close.
 - [ ] Refresh download address: re-probe changed URLs and keep `url_history` usable.
 - [ ] Clipboard parity: per-site exclusion ("do not monitor this site"), paste-and-go.
-- [ ] Queue export/import and queue ordering parity.
+- [x] Queue export/import and queue ordering parity - implemented 2026-11-30:
+      `State::export_queues_json` / `import_queues_json` / `move_queue`, File menu
+      Export/Import Queues, Tasks -> Reorder Queues, and
+      `dmultra queue export|import|order`; `build.ps1 test` 34/34 green.
 - [ ] Temp-directory control + "move temp files" maintenance (`engine.rs` part files).
 - [ ] FTP: directory listing and active-mode fallback (resume + PASV already work).
 - [ ] HTTP: HTTP/2 and keep-alive tuning, `Range` fallbacks, 416 recovery.
@@ -279,8 +282,9 @@ checkboxes are stale, so this list is the live version)
 ### P2 - hygiene
 
 - [ ] Reduce the 80-warning baseline (`cargo check` warnings are stable, not growing).
-- [ ] `README.md` still says "RSS feeds" and lists RSS as a feature; there is no RSS
-      code in `src/` (AGENTS.md forbids it). Fix the README or re-add RSS deliberately.
+- [x] `README.md` no longer advertises RSS (there is no RSS code - D-010); the
+      toolbar and "Not implemented" sections were corrected to match the code -
+      done 2026-11-30.
 - [x] Re-sync `PARITY_PLAN.md` checkboxes with what `PROGRESS.md` says shipped -
       done 2026-11-30: phases 2-8 marks and the parity matrix now reflect
       v0.032-v0.038 (pre-change snapshot at `C:\dmultra-backup-20261130-192602`).

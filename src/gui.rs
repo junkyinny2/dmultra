@@ -2703,6 +2703,28 @@ impl eframe::App for DmApp {
                             self.stop_queue_manual();
                         }
                         ui.separator();
+                        ui.menu_button("Reorder Queues", |ui| {
+                            let queues = self.manager.lock_ui().queues.clone();
+                            for queue in queues {
+                                ui.menu_button(&queue, |ui| {
+                                    if ui.button("Move Up").clicked() {
+                                        let mut st = self.manager.lock_ui();
+                                        if st.move_queue(&queue, -1) {
+                                            let _ = st.save();
+                                        }
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Move Down").clicked() {
+                                        let mut st = self.manager.lock_ui();
+                                        if st.move_queue(&queue, 1) {
+                                            let _ = st.save();
+                                        }
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
+                        });
+                        ui.separator();
                         if ui.button("Site Grabber...").clicked() {
                             self.open_grabber();
                         }
@@ -2750,6 +2772,41 @@ impl eframe::App for DmApp {
                                     } else {
                                         self.status_bar = "Could not parse download list.".into();
                                     }
+                                }
+                            }
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Export Queues...").clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_file_name("queues.json")
+                                .save_file()
+                            {
+                                let st = self.manager.lock_ui();
+                                let data = st.export_queues_json().unwrap_or_default();
+                                drop(st);
+                                let _ = std::fs::write(&path, data);
+                                self.status_bar = format!("Exported queues to {}.", path.display());
+                            }
+                            ui.close_menu();
+                        }
+                        if ui.button("Import Queues...").clicked() {
+                            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                if let Ok(data) = std::fs::read_to_string(&path) {
+                                    let mut st = self.manager.lock_ui();
+                                    match st.import_queues_json(&data) {
+                                        Ok(added) => {
+                                            let _ = st.save();
+                                            self.status_bar =
+                                                format!("Imported {added} new queue(s).");
+                                        }
+                                        Err(_) => {
+                                            self.status_bar =
+                                                "Could not parse queue file.".into();
+                                        }
+                                    }
+                                } else {
+                                    self.status_bar = "Could not read queue file.".into();
                                 }
                             }
                             ui.close_menu();

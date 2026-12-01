@@ -84,7 +84,7 @@ Legend: `[x]` done · `[~]` partial · `[ ]` missing.
 - [x] Batch download with wildcards (`file[01-20].zip`, `{a,b}` alternation) - v0.033
 - [x] Per-host connection limits (`HKCU\...\MCN\<host>` -> `host_connections`) - v0.032/v0.033
 - [~] Global/per-download temp directory (`temp-dir` config exists); "move temp files" maintenance owed
-- [ ] Queue export/import parity, queue ordering parity
+- [x] Queue export/import parity + queue ordering (2026-11-30: File menu + `dmultra queue export|import|order`)
 
 ## Phase 4 — Connection + protocol parity (v0.034)
 
