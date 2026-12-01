@@ -7,14 +7,6 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
-- 2026-11-30: queue export/import + ordering added (File menu Export/Import Queues,
-  Tasks -> Reorder Queues, and `dmultra queue export|import|order`); README RSS/feature
-  drift fixed. `build.ps1 check` 0 errors / 80 warnings, `build.ps1 test` 34/34. Release
-  (bump `VERSION`, release build, deploy both exes, tag `vX.YYY`, zip) still pending.
-- 2026-11-30: `PARITY_PLAN.md` re-synced with `PROGRESS.md` - phases 2-8 checkboxes and
-  the parity matrix now show what actually shipped in v0.032-v0.038. Documentation only,
-  no code change, so no version bump/tag. Pre-change snapshot:
-  `C:\dmultra-backup-20261130-192602`.
 - The manual `chrome://extensions` -> Reload from v0.075 is still the only outstanding
   user-side step (the deployed `content.js` is byte-identical to the repo copy).
 
@@ -22,6 +14,7 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 | Version | Status | Headline |
 |---|---|---|
+| v0.080 | tagged + zip | Queue export/import + ordering (`dmultra queue export/import/order`, File menu, Tasks -> Reorder Queues); `PARITY_PLAN.md` re-synced with `PROGRESS.md`; README RSS/feature drift fixed; 34/34 tests. |
 | v0.079 | tagged + zip | The shell's taskbar button is now really removed in `Tray only` mode: an explicit `ITaskbarList::DeleteTab` (D-025) replaces the unreliable `WS_EX_TOOLWINDOW` proxy, with a short re-assert window after Options closes and activation suppression around Apply/OK (D-026). Both GUI suites now assert the real UIA taskbar button: transition 11/11, minimize-modes 16/16. |
 | v0.078 | tagged + zip | Switching to `Tray only` while the main window was already parked now removes the taskbar button: the `WS_EX_TOOLWINDOW` change is followed by the hide/show cycle the shell needs, even when the window is already parked. A popout opened while the main window is iconic also honours the selected minimize mode instead of hard-coding "keep the taskbar button". |
 | v0.077 | tagged + zip | Clicking the taskbar button of a parked main window shows it again. A parked window is still `WS_VISIBLE`, so the shell sends `SC_MINIMIZE` (not `SC_RESTORE`) on that click and the hook used to park it right back. `test-single-instance.ps1` and `test-window-drag-profile.ps1` also stopped lying: one asserted the pre-D-007 hide semantics, the other could not run against a maximized foreground app. |

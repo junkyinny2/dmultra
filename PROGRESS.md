@@ -1,5 +1,20 @@
 # DM Ultra — Progress log
 
+## v0.080 (released 2026-11-30)
+- Queue export/import + ordering: `State::export_queues_json()`,
+  `State::import_queues_json()` (merge + dedupe, always keeps the main queue) and
+  `State::move_queue()`; a `QueueBundle` (queues + schedules) round-trips as JSON.
+  GUI: File -> Export/Import Queues and Tasks -> Reorder Queues. CLI:
+  `dmultra queue export FILE | import FILE | order NAME --up/--down`.
+- New `state::queue_bundle_tests` (3 tests): export/import round-trip + dedupe,
+  main-queue guarantee, reorder bounds. `build.ps1 test` -> 34 passed, 0 failed.
+- README drift fixed: no RSS claim (there is no RSS code - D-010); toolbar list and
+  "Not implemented" section reconciled with the code.
+- `build.ps1 check` 0 errors / 80 warnings; release build 0 errors. Both exes deployed
+  to `C:\dmultra` (dmultra.exe 15,726,080 B, dmultra-nmh.exe 506,880 B; FileVersion
+  0.28.2.0; ALL APPLICATION PACKAGES grant verified, D-018). `VERSION` 0.080, tag
+  `v0.080`, zip `unused/releases/dmultra-v0.080-20261130.zip`.
+
 ## v0.029 (released)
 - Native title bars use app theme colours (caption/border/text).
 - Confirm Delete window included.

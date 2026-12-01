@@ -234,8 +234,10 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Doing
 
-- Nothing in flight. v0.079 was committed (`6835203`), tagged, pushed and zipped
-  (`dmultra-v0.079-20261124.zip`, 110 entries); deployed exes match the zip hashes.
+- Nothing in flight. v0.080 was committed, tagged and zipped
+  (`dmultra-v0.080-20261130.zip`, source + both exes); the deployed `dmultra.exe` /
+  `dmultra-nmh.exe` in `C:\dmultra` are from this build (FileVersion 0.28.2.0).
+  Not pushed to origin yet.
 
 ## Todo
 
