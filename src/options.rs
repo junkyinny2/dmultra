@@ -824,7 +824,13 @@ impl SettingsDialog {
         self.orig = settings.clone();
         self.draft = settings.clone();
         self.last_pos = if settings.remember_window_pos {
-            settings.window_positions.get("settings").copied()
+            settings
+                .window_positions
+                .get("settings")
+                .copied()
+                // A spot from a monitor that is gone would open this dialog
+                // invisibly; fall back to centring over the main window.
+                .filter(|pos| crate::gui::monitor_bounds_ok(*pos, [WINDOW_W, WINDOW_H]))
         } else {
             None
         };

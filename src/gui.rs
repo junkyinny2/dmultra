@@ -603,7 +603,7 @@ fn initial_center_pos(_inner: [f32; 2]) -> Option<egui::Pos2> {
 /// Whether a saved outer position still lands on an attached display.
 /// Used to avoid reopening completely off-screen after a monitor change.
 #[cfg(target_os = "windows")]
-fn monitor_bounds_ok(pos: [f32; 2], inner: [f32; 2]) -> bool {
+pub(crate) fn monitor_bounds_ok(pos: [f32; 2], inner: [f32; 2]) -> bool {
     let Some((vx, vy, vw, vh)) = native_win::virtual_screen() else {
         return true;
     };
@@ -621,7 +621,7 @@ fn monitor_bounds_ok(pos: [f32; 2], inner: [f32; 2]) -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn monitor_bounds_ok(_pos: [f32; 2], _inner: [f32; 2]) -> bool {
+pub(crate) fn monitor_bounds_ok(_pos: [f32; 2], _inner: [f32; 2]) -> bool {
     true
 }
 
@@ -4751,7 +4751,9 @@ impl DmApp {
                 let st = self.manager.lock_ui();
                 // First try the per-ID position, then fall back to the shared
                 // "last moved" position so new downloads open where the user
-                // last put a progress window.
+                // last put a progress window. Positions that no longer land on
+                // an attached display are ignored for the same reason as in
+                // `saved_position`: the status window would open invisibly.
                 let per_id = st.settings
                     .remember_window_pos
                     .then(|| st.settings.window_positions.get(&key).copied())
@@ -4762,6 +4764,7 @@ impl DmApp {
                     .flatten();
                 per_id.or(shared)
             };
+            let saved_pos = saved_pos.filter(|pos| monitor_bounds_ok(*pos, [500.0, 360.0]));
             let initial_pos = if let Some([x, y]) = saved_pos {
                 egui::pos2(x, y)
             } else {
@@ -5020,7 +5023,22 @@ impl DmApp {
             }
         };
         if let Some(pos) = saved {
-            return egui::pos2(pos[0], pos[1]);
+            // Ignore a remembered spot that no longer lands on an attached
+            // display (monitor unplugged, resolution change, or a stale
+            // maximized/parked artifact). Without this check the dialog is
+            // created off-screen and simply looks like "nothing happened" -
+            // exactly what a saved `add-url: [2627, 436]` on a 1920-wide
+            // desktop did.
+            if monitor_bounds_ok(pos, inner_size) {
+                return egui::pos2(pos[0], pos[1]);
+            }
+            crate::logfile::log(
+                "WINDOW",
+                &format!(
+                    "ignoring off-screen saved position for {key:?}: [{}, {}]",
+                    pos[0], pos[1]
+                ),
+            );
         }
         // Default: centred over the main window. `with_position` works in
         // OUTER coordinates, so grow the requested client size by the frame.

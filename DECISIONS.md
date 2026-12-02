@@ -264,6 +264,21 @@ size unchanged, `IsZoomed` false). `subclass_proc` therefore answers `SC_MAXIMIZ
 `SetWindowPlacement(SW_SHOWMAXIMIZED)`, and `record_popout_move` ignores maximized
 windows. Do not "simplify" the maximize back to DefWindowProc or drop the topmost flag.
 
+### D-028 Remembered popout positions must be validated against the displays - locked (2026-12-02)
+`Settings.window_positions` remembers where each dialog was last moved, but it was
+applied blind: `DmApp::saved_position`, the progress popout's per-ID/`dl-progress-last`
+lookup and `SettingsDialog::open_with` created the window at the stored point. A stale
+point from a monitor that is no longer attached (or a maximized/parked artifact) makes
+the window open off-screen, which is indistinguishable from "the button does nothing".
+Real report: `add-url` was `[2627, 436]` on a 1920-wide desktop, so Add URL and every
+browser capture that opens File Info did nothing visible.
+Every remembered popout position now goes through `gui::monitor_bounds_ok` (the same
+check the main window already used) and a rejected position falls back to centring;
+the rejection is logged as `WINDOW ignoring off-screen saved position ...`.
+Consequence: never feed `window_positions` straight into `ViewportBuilder::with_position`.
+New popouts must use `saved_position`, and any new position source must call
+`monitor_bounds_ok` first. `unused\probe-popout-onscreen.ps1` proves the fallback.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

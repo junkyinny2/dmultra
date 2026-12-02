@@ -262,6 +262,24 @@ per-version detail. Add new work under **Todo**, newest P0 first.
       minimize -> iconic -> restore, maximize -> `IsZoomed`, main window topmost
       with the option on and not topmost with it off.
 
+### v0.082 - remember-where-it-was could hide a dialog (done 2026-12-02)
+
+- [x] Real report: Add URL opened no dialog and browser links did not start a
+      download. Cause: the saved `window_positions."add-url"` was `[2627, 436]`
+      (off the 1920-wide desktop), so the File Info window opened off-screen;
+      browser captures with "Ask before downloading browser links" enabled open that
+      same window, so the download never started. The log line
+      `[BROWSER] capture opened File Info (...)` in the user's session proved the
+      capture itself was received.
+- [x] Every remembered popout position is now checked with `monitor_bounds_ok`
+      before use (`DmApp::saved_position`, the progress popout's per-ID and
+      `dl-progress-last` positions, `SettingsDialog::open_with`); a rejected spot
+      falls back to centring and logs `WINDOW ignoring off-screen saved position`.
+      D-028.
+- [x] Proof: `unused\probe-popout-onscreen.ps1` seeds both positions at (3000,300)
+      and asserts the real windows open on screen; `unused\probe-popout-caption.ps1`
+      re-run. `build.ps1 check` 0 errors / 80 warnings.
+
 ## Todo
 
 ### P0 - verify the shipped fixes end-to-end

@@ -1,5 +1,26 @@
 # DM Ultra — Progress log
 
+## v0.082 (released 2026-12-02)
+- Bug: "Add URL does nothing, no dialog" and "a browser link does not open the
+  download box". The user's saved `window_positions."add-url"` was `[2627, 436]`
+  from an earlier multi-monitor/off-screen session while the desktop is 1920 wide,
+  so `show_add_url_viewport` created the File Info window completely off-screen.
+  Browser captures with "Ask before downloading browser links" enabled open that
+  same window (`gui.rs` log line "capture opened File Info"), which is why the
+  download never started. The progress popout had the same hole: per-ID and
+  `dl-progress-last` positions were used without a monitor check.
+- Fix: every remembered popout position is validated with `monitor_bounds_ok`
+  (main window already was) before it is used - `DmApp::saved_position` (Add URL,
+  Delete confirm, Site Grabber, Scheduler), the progress popout's per-ID/shared
+  positions, and the Options window (`SettingsDialog::open_with`). A rejected spot
+  falls back to centring over the main window (or the desktop work area) and logs
+  `WINDOW ignoring off-screen saved position ...`. `monitor_bounds_ok` is now
+  `pub(crate)` so `options.rs` can use it. See D-028.
+- `build.ps1 check` 0 errors / 80 warnings. Live probe `unused\probe-popout-onscreen.ps1`
+  seeds `add-url` and `dl-progress-last` at (3000,300) and asserts the real windows
+  open on screen; `unused\probe-popout-caption.ps1` re-run for the v0.081 caption
+  behaviour. Release build; both exes deployed.
+
 ## v0.081 (released 2026-12-02)
 - Download status window caption: `browser::wakeup::make_unowned` no longer adds
   `WS_EX_TOOLWINDOW` to `Download status - ` windows. Windows draws a tool window
