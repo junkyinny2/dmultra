@@ -526,6 +526,11 @@ fn main() -> Result<()> {
             // The GUI hosts the engine itself (single process).
             let quota = limiter::QuotaTracker::new(quota_cfg);
             let manager = manager::Manager::new(st, limiter, quota);
+            // A browser may still be running an older unpacked copy of the
+            // extension (its id is pinned by the manifest key), which silently
+            // stops link interception after an update. Refresh every copy the
+            // installed profiles point at.
+            browser::sync_installed_extension_copies();
             gui::launch(manager, start_hidden)
         }
         Some(Cmd::Browser { uninstall }) => {

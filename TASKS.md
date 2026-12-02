@@ -281,6 +281,29 @@ per-version detail. Add new work under **Todo**, newest P0 first.
       and asserts the real windows open on screen; `unused\probe-popout-caption.ps1`
       re-run. `build.ps1 check` 0 errors / 80 warnings.
 
+### v0.083 - Chrome was running a stale copy of the extension (done 2026-12-02)
+
+- [x] Report: Chrome link clicks did nothing, clipboard worked. Proved the GUI and
+      host: `unused\probe-nmh.ps1` pipes one native-messaging frame into
+      `dmultra-nmh.exe` and the GUI opened File Info on screen (host replied, pending
+      consumed). `nm-trace.log` was last written at 11:01:42, so Chrome was not
+      calling the host at all.
+- [x] Chrome's `Secure Preferences` showed the loaded copy at
+      `C:\Users\Stewball\Downloads\browser-extension`, version 0.28.0 (2026-10-29),
+      while the deployed copy is 0.28.2. The manifest `key` pins the extension id, so
+      the old copy stays allowed by the native host.
+- [x] `browser::sync_installed_extension_copies()` refreshes every installed
+      `browser-extension` folder found in the Chrome/Beta/SxS/Edge/Brave/Chromium
+      profile databases; runs at GUI startup and from `dmultra browser`. Unit test
+      for the folder-name predicate. D-029.
+- [x] Synced the user's copy manually (backup `browser-extension.bak-20261202`);
+      Chrome needs a Reload or restart to run the refreshed service worker.
+- [ ] Confirm in Chrome after the reload: clicking a download link must show the
+      progress window / File Info without touching the clipboard.
+- [ ] Re-run the drag harness when the desktop is idle (Chrome held the foreground
+      on 2026-12-02 and the synthesized drag never entered the move loop; the code
+      path is unchanged since the 0.1-0.2 ms v0.081/v0.082 measurements).
+
 ## Todo
 
 ### P0 - verify the shipped fixes end-to-end

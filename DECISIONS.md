@@ -279,6 +279,27 @@ Consequence: never feed `window_positions` straight into `ViewportBuilder::with_
 New popouts must use `saved_position`, and any new position source must call
 `monitor_bounds_ok` first. `unused\probe-popout-onscreen.ps1` proves the fallback.
 
+### D-029 The extension id is pinned by the manifest key, so installed copies must be refreshed - locked (2026-12-02)
+The Chromium `key` in `browser-extension/manifest.json` pins the extension id
+(`pcnmkbbloiajlkefepnadpjkambhejjk`) no matter which folder the unpacked extension
+was loaded from. A browser that once loaded the folder keeps that id (and therefore
+stays accepted by the native messaging host) while running whatever files it was
+loaded with. Real report: Chrome was still running the 2026-10-29 v0.28.0 copy from
+`Downloads\browser-extension` while the deployed v0.28.2 copy lived in
+`C:\dmultra\browser-extension`; link interception silently stopped and nothing
+reached `dmultra-nmh.exe` (`nm-trace.log` last written hours earlier).
+`browser::sync_installed_extension_copies()` now reads the Chromium profile
+databases (`Secure Preferences` and `Preferences`, `extensions.settings.<id>.path`),
+and rewrites every installed folder named `browser-extension` whose manifest/
+content/background files differ from the ones embedded in the binary. It runs at GUI
+startup and from `browser::install()`, and logs `EXT refreshed stale installed
+extension copy at ...`.
+Consequence: never remove the `key` from the manifest (it would change the id and
+break `allowed_origins`). Any new extension asset must be embedded (`include_str!`)
+or the sync will not copy it; keep `manifest_json()`, `CONTENT_JS` and
+`BACKGROUND_JS` as the single source of truth. A browser still needs a Reload or a
+restart to execute the refreshed service worker.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

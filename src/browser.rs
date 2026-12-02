@@ -384,7 +384,146 @@ pub fn install() -> Result<PathBuf> {
     let _ = build_xpi(&dir)?;
     let _ = build_crx(&dir)?;
     let _ = build_zip(&dir)?;
+    sync_installed_extension_copies();
     Ok(dir)
+}
+
+// ---------------------------------------------------------------------------
+// Stale installed copies of the unpacked extension
+// ---------------------------------------------------------------------------
+
+/// Browser user-data folders that may hold a loaded copy of the extension.
+///
+/// Chrome derives an unpacked extension's id from the `key` in its manifest, not
+/// from the folder, so a copy loaded once from (for example)
+/// `Downloads\browser-extension` keeps the same id forever and stays accepted by
+/// the native messaging host - while running whatever scripts it was loaded with.
+/// That is how the browser integration silently stops intercepting clicks after a
+/// DM Ultra update: the browser runs an older copy than the one this binary
+/// embeds. `sync_installed_extension_copies` refreshes those copies.
+const BROWSER_DATA_DIRS: [&str; 6] = [
+    r"Google\Chrome\User Data",
+    r"Google\Chrome Beta\User Data",
+    r"Google\Chrome SxS\User Data",
+    r"Microsoft\Edge\User Data",
+    r"BraveSoftware\Brave-Browser\User Data",
+    r"Chromium\User Data",
+];
+
+/// Is this folder a copy of the DM Ultra unpacked extension?
+fn is_browser_extension_dir(path: &std::path::Path) -> bool {
+    path.file_name()
+        .map(|name| name == std::ffi::OsStr::new("browser-extension"))
+        .unwrap_or(false)
+}
+
+/// Installed extension folders recorded in one browser profile database.
+///
+/// Chrome and Edge keep extension settings in `Secure Preferences` (and older
+/// versions in `Preferences`); both are plain JSON with
+/// `extensions.settings.<id>.path`.
+fn extension_paths_in(db: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(raw) = std::fs::read(db) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    let Some(settings) = value
+        .get("extensions")
+        .and_then(|extensions| extensions.get("settings"))
+        .and_then(|settings| settings.as_object())
+    else {
+        return paths;
+    };
+    for entry in settings.values() {
+        let Some(path) = entry.get("path").and_then(|path| path.as_str()) else {
+            continue;
+        };
+        let path = PathBuf::from(path);
+        if is_browser_extension_dir(&path) && path.is_dir() {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// Rewrite the three extension files in `dir` when they differ from the copies
+/// embedded in this binary. Returns whether anything changed.
+fn refresh_extension_copy(dir: &std::path::Path) -> bool {
+    let files = [
+        ("manifest.json", manifest_json()),
+        ("content.js", CONTENT_JS.to_string()),
+        ("background.js", BACKGROUND_JS.to_string()),
+    ];
+    let mut changed = false;
+    for (name, body) in files {
+        let target = dir.join(name);
+        let same = std::fs::read(&target)
+            .map(|current| current == body.as_bytes())
+            .unwrap_or(false);
+        if same {
+            continue;
+        }
+        match std::fs::write(&target, body.as_bytes()) {
+            Ok(()) => changed = true,
+            Err(error) => crate::logfile::log(
+                "EXT",
+                &format!("could not update {name} at {}: {error}", dir.display()),
+            ),
+        }
+    }
+    changed
+}
+
+/// Refresh every loaded copy of the unpacked extension found in a browser
+/// profile, so an update cannot leave the browser on an older script. Returns
+/// how many copies were rewritten. Cheap no-op when the integration was never
+/// installed (it is gated on the native messaging host manifest).
+pub fn sync_installed_extension_copies() -> usize {
+    let native_manifest = crate::state::state_dir()
+        .join("native")
+        .join(format!("{NM_NAME}.json"));
+    if !native_manifest.exists() {
+        return 0;
+    }
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return 0;
+    };
+    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut updated = 0;
+    for relative in BROWSER_DATA_DIRS {
+        let root = PathBuf::from(&local).join(relative);
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let profile = entry.path();
+            // `Default`, `Profile 1`, `Guest Profile`, ...
+            if !profile.is_dir() {
+                continue;
+            }
+            for db in ["Secure Preferences", "Preferences"] {
+                for path in extension_paths_in(&profile.join(db)) {
+                    if !seen.insert(path.clone()) {
+                        continue;
+                    }
+                    if refresh_extension_copy(&path) {
+                        updated += 1;
+                        crate::logfile::log(
+                            "EXT",
+                            &format!(
+                                "refreshed stale installed extension copy at {}",
+                                path.display()
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    updated
 }
 
 /// Remove the native messaging registration and the extension files.
@@ -1997,6 +2136,18 @@ mod tests {
         assert!(!is_pending_queue_name("nm-trace.log"));
         assert!(!is_pending_queue_name(".json"));
         assert!(!is_pending_queue_name("1760000000000000000-overlay.json"));
+    }
+
+    #[test]
+    fn only_folders_named_browser_extension_are_refreshed() {
+        use std::path::Path;
+        assert!(super::is_browser_extension_dir(Path::new(
+            r"C:\Users\me\Downloads\browser-extension"
+        )));
+        assert!(!super::is_browser_extension_dir(Path::new(
+            r"C:\Users\me\Downloads\browser-extension.bak-20261202"
+        )));
+        assert!(!super::is_browser_extension_dir(Path::new(r"C:\dmultra\extension")));
     }
 
     #[test]

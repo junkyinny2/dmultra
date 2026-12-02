@@ -1,5 +1,31 @@
 # DM Ultra — Progress log
 
+## v0.083 (released 2026-12-02)
+- Bug: "clicking links in Chrome does nothing, but copying the link to the
+  clipboard works." The clipboard path only proves the GUI; the browser path goes
+  Chrome -> `dmultra-nmh.exe` -> `pending\*.json` -> GUI. Injecting one
+  length-prefixed message into the host (`unused\probe-nmh.ps1`) made the GUI open
+  File Info on screen, so the host and the pending queue were fine.
+- Cause: Chrome had the extension loaded from
+  `C:\Users\Stewball\Downloads\browser-extension` (v0.28.0, files dated
+  2026-10-29), not from `C:\dmultra\browser-extension` (v0.28.2). The `key` in the
+  manifest pins the extension id, so the old copy keeps the id the native host
+  allows and the browser never notices the deployed copy exists. Chrome's
+  `Secure Preferences` named the old path while `nm-trace.log` showed the host was
+  last called at 11:01:42 - nothing was being sent.
+- Fix: `browser::sync_installed_extension_copies()` scans the user-data folders of
+  Chrome / Chrome Beta / Chrome SxS / Edge / Brave / Chromium, reads each profile's
+  `Secure Preferences` and `Preferences`, and rewrites every installed
+  `browser-extension` folder whose files differ from the embedded ones. Runs at GUI
+  startup and from `dmultra browser` (`install()`); logs `EXT refreshed stale
+  installed extension copy at ...`. `is_browser_extension_dir` is unit tested.
+  D-029. The user's copy was also synced manually (backup at
+  `Downloads\browser-extension.bak-20261202`); Chrome needs one Reload (or a
+  restart) to pick the new scripts.
+- `build.ps1 check` 0 errors / 80 warnings. `checkpoint.ps1 test -StopApp` 34/34 +
+  9/9 + drag 0.2 ms. Probe `unused\probe-nmh.ps1`: host replied, pending consumed,
+  File Info on screen.
+
 ## v0.082 (released 2026-12-02)
 - Bug: "Add URL does nothing, no dialog" and "a browser link does not open the
   download box". The user's saved `window_positions."add-url"` was `[2627, 436]`
