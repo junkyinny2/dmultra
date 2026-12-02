@@ -625,6 +625,32 @@ pub(crate) fn monitor_bounds_ok(_pos: [f32; 2], _inner: [f32; 2]) -> bool {
     true
 }
 
+/// Report an ignored off-screen popout position once per key and value.
+///
+/// `saved_position` runs on every frame a dialog is open (the viewport
+/// builder is rebuilt each frame), so logging unconditionally would write a
+/// line every ~60 ms into the rotating log. The position is constant while
+/// the stored value stays stale, so one line per process and spot is enough.
+fn log_offscreen_position_once(key: &str, pos: [f32; 2]) {
+    use std::sync::OnceLock;
+    static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let entry = format!("{key}:{:.0},{:.0}", pos[0], pos[1]);
+    let seen = LOGGED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut seen = match seen.lock() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
+    if seen.insert(entry) {
+        crate::logfile::log(
+            "WINDOW",
+            &format!(
+                "ignoring off-screen saved position for {key:?}: [{}, {}]",
+                pos[0], pos[1]
+            ),
+        );
+    }
+}
+
 /// Position for a centered OS window of the given OUTER size over the
 /// main window. Coordinates are in egui logical points (the
 /// `ViewportCommand::OuterPosition` command converts to physical pixels
@@ -5032,13 +5058,7 @@ impl DmApp {
             if monitor_bounds_ok(pos, inner_size) {
                 return egui::pos2(pos[0], pos[1]);
             }
-            crate::logfile::log(
-                "WINDOW",
-                &format!(
-                    "ignoring off-screen saved position for {key:?}: [{}, {}]",
-                    pos[0], pos[1]
-                ),
-            );
+            log_offscreen_position_once(key, pos);
         }
         // Default: centred over the main window. `with_position` works in
         // OUTER coordinates, so grow the requested client size by the frame.

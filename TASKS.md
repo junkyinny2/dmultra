@@ -274,8 +274,9 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 - [x] Every remembered popout position is now checked with `monitor_bounds_ok`
       before use (`DmApp::saved_position`, the progress popout's per-ID and
       `dl-progress-last` positions, `SettingsDialog::open_with`); a rejected spot
-      falls back to centring and logs `WINDOW ignoring off-screen saved position`.
-      D-028.
+      falls back to centring and logs `WINDOW ignoring off-screen saved position`
+      once per key/position (the dialog rebuilds its builder every frame, so the
+      guard needs the dedupe). D-028.
 - [x] Proof: `unused\probe-popout-onscreen.ps1` seeds both positions at (3000,300)
       and asserts the real windows open on screen; `unused\probe-popout-caption.ps1`
       re-run. `build.ps1 check` 0 errors / 80 warnings.

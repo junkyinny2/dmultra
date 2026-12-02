@@ -14,8 +14,10 @@
   Delete confirm, Site Grabber, Scheduler), the progress popout's per-ID/shared
   positions, and the Options window (`SettingsDialog::open_with`). A rejected spot
   falls back to centring over the main window (or the desktop work area) and logs
-  `WINDOW ignoring off-screen saved position ...`. `monitor_bounds_ok` is now
-  `pub(crate)` so `options.rs` can use it. See D-028.
+  `WINDOW ignoring off-screen saved position ...` once per key and position
+  (`saved_position` runs every frame a dialog is open, so the first version wrote
+  a line every ~60 ms). `monitor_bounds_ok` is now `pub(crate)` so `options.rs` can
+  use it. See D-028.
 - `build.ps1 check` 0 errors / 80 warnings. Live probe `unused\probe-popout-onscreen.ps1`
   seeds `add-url` and `dl-progress-last` at (3000,300) and asserts the real windows
   open on screen; `unused\probe-popout-caption.ps1` re-run for the v0.081 caption
