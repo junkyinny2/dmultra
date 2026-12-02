@@ -234,10 +234,14 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Doing
 
-- Nothing in flight. v0.080 was committed, tagged and zipped
-  (`dmultra-v0.080-20261130.zip`, source + both exes); the deployed `dmultra.exe` /
-  `dmultra-nmh.exe` in `C:\dmultra` are from this build (FileVersion 0.28.2.0).
-  Not pushed to origin yet.
+- Nothing in flight. v0.080 .. v0.083 are all committed, tagged, zipped and now
+  **pushed**: `origin/master` is `77de30d` and `v0.080`..`v0.083` are on GitHub
+  (pushed 2026-12-02; the 2026-11-24 push had stopped at `v0.079`, so the release
+  procedure was four versions behind). The deployed `dmultra.exe` /
+  `dmultra-nmh.exe` in `C:\dmultra` are from the v0.083 build (FileVersion
+  0.28.2.0, SHA256 `65533AEE...` / `1E6B6AAE...`).
+- Next up is the first unchecked P1 item below (notifications/toast parity) or
+  whatever the user picks; nothing is half-finished in the tree.
 
 ### v0.081 - download status caption buttons + always on top (done 2026-12-02)
 
@@ -299,10 +303,21 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 - [x] Synced the user's copy manually (backup `browser-extension.bak-20261202`);
       Chrome needs a Reload or restart to run the refreshed service worker.
 - [ ] Confirm in Chrome after the reload: clicking a download link must show the
-      progress window / File Info without touching the clipboard.
-- [ ] Re-run the drag harness when the desktop is idle (Chrome held the foreground
-      on 2026-12-02 and the synthesized drag never entered the move loop; the code
-      path is unchanged since the 0.1-0.2 ms v0.081/v0.082 measurements).
+      progress window / File Info without touching the clipboard. (Needs a human at the
+      browser; the code path is proved by `unused\probe-nmh.ps1` and
+      `unused\probe-ext-sync.ps1` 4/4.)
+- [x] Re-ran the drag harness on an idle desktop (2026-12-02). It had been failing not
+      because of the app: a leftover A/B build (`%TEMP%\dmultra-v082-ab.exe`, pid 20332,
+      window "DM Ultra v0.082") was still running, and the app's single-instance check
+      (`browser::gui_window`) matches *any* window titled "DM Ultra v...", so the
+      freshly started v0.083 handed off to it and exited - the harness then threw
+      "could not find a visible 'DM Ultra v0.083' window". `checkpoint.ps1` and
+      `test-window-drag-profile.ps1` only looked for a process named exactly `dmultra`,
+      so neither saw the stale copy. Both now select `ProcessName -like 'dmultra*'`
+      (minus `dmultra-nmh`), and the harness names the offending process, pid, window
+      title and path instead of failing later. Proof: 135 drag frames median 0.2 ms
+      (max 0.5), idle median 1.2 ms; `checkpoint.ps1 test -StopApp` -> 35/35 rust,
+      9/9 extension, 43 drag frames median 0.2 ms, exit 0.
 
 ## Todo
 

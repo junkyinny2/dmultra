@@ -365,7 +365,15 @@ function Invoke-Test {
     }
     else {
         $harness = Join-Path $Root 'test-window-drag-profile.ps1'
-        $running = @(Get-Process -Name dmultra -ErrorAction SilentlyContinue)
+        # Any copy of the GUI blocks the harness, not just one whose process is
+        # named dmultra.exe: the app's own single-instance check matches any
+        # window titled "DM Ultra v..." (browser::gui_window), so a leftover A/B
+        # build with a renamed exe silently takes the harness's handoff and the
+        # harness then throws "could not find a visible window" (2026-12-02,
+        # v0.083: a stale dmultra-v082-ab.exe in %TEMP% did exactly that).
+        $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessName -like 'dmultra*' -and $_.ProcessName -ne 'dmultra-nmh'
+        })
         $gui = $null; $guiOk = $true; $detail = ''
         if (($running.Count -gt 0) -and (-not $StopApp)) {
             $guiOk = $false

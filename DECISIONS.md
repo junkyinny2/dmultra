@@ -300,6 +300,23 @@ or the sync will not copy it; keep `manifest_json()`, `CONTENT_JS` and
 `BACKGROUND_JS` as the single source of truth. A browser still needs a Reload or a
 restart to execute the refreshed service worker.
 
+### D-030 Harnesses must recognise the app by window title, never by exact process name - locked (2026-12-02)
+The app's own single-instance guard (`main.rs` -> `browser::gui_window` ->
+`wakeup::find_gui`) accepts **any** top-level window whose title is `DM Ultra` or starts
+with `DM Ultra v`, regardless of which process owns it. `checkpoint.ps1` and
+`test-window-drag-profile.ps1` instead looked for a process literally named `dmultra`, so
+a copy with a renamed exe was invisible to them: a leftover A/B build
+`%TEMP%\dmultra-v082-ab.exe` (window "DM Ultra v0.082") made the freshly started v0.083
+hand off to it and exit, and the harness then threw "could not find a visible
+'DM Ultra v0.083' window" - a red suite for a healthy app (`PROJECT_STATUS.md` 7.26).
+Both scripts now select `ProcessName -like 'dmultra*'` (excluding `dmultra-nmh`, which is
+the browser host, not the GUI) and the harness reports the offender's name, pid, window
+title and path instead of failing later.
+Consequence: any script that starts its own instance must use the same predicate the app
+uses, and a "window not found" failure is checked against `logs\dmultra.log` for
+`another instance is already running` before the app is blamed. A/B builds placed beside
+`C:\dmultra\unused` must be stopped after use.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

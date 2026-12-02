@@ -91,8 +91,21 @@ function Get-FrameStats([string] $path) {
 
 if (-not (Test-Path -LiteralPath $Exe)) { throw "binary not found: $Exe" }
 
-if (Get-Process | Where-Object { $_.ProcessName -eq 'dmultra' }) {
-    throw 'a DM Ultra instance is already running; close it (tray -> Exit) first'
+# Any copy of the GUI counts, not just one whose process is named dmultra.exe.
+# A leftover A/B build (e.g. dmultra-v082-ab.exe in %TEMP%) or a renamed copy
+# still owns a window titled "DM Ultra v...", and the app's own single-instance
+# check (browser::gui_window) matches any window with that title - so the exe
+# started below would hand off to it and exit, and this script would then throw
+# "could not find a visible 'DM Ultra vX.YYY' window" although nothing was wrong
+# with the app. That is how the 2026-12-02 v0.083 run failed.
+$guiCopies = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ProcessName -like 'dmultra*' -and $_.ProcessName -ne 'dmultra-nmh'
+})
+if ($guiCopies.Count -gt 0) {
+    $who = ($guiCopies | ForEach-Object {
+        '{0} (pid {1}, window "{2}", {3})' -f $_.ProcessName, $_.Id, $_.MainWindowTitle, $_.Path
+    }) -join '; '
+    throw "a DM Ultra instance is already running: $who - close it (tray -> Exit) first"
 }
 
 New-Item -ItemType Directory -Force -Path $logs | Out-Null

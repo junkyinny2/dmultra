@@ -7,6 +7,13 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
+- 2026-12-02 - tooling and publishing only, no version bump: the four local releases are
+  now on GitHub (`origin/master` `77de30d`, tags `v0.080`..`v0.083`; the 2026-11-24 push
+  had stopped at `v0.079`), and `checkpoint.ps1` / `test-window-drag-profile.ps1` now
+  detect any `dmultra*` GUI copy instead of only a process named exactly `dmultra`, so a
+  leftover A/B build (`dmultra-v082-ab.exe`) can no longer take the harness's
+  single-instance handoff and turn the suite red (`PROJECT_STATUS.md` 7.26). Re-measured
+  green on the deployed v0.083: 35/35 rust, 9/9 extension, 43 drag frames median 0.2 ms.
 - The manual `chrome://extensions` -> Reload from v0.075 is still the only outstanding
   user-side step (the deployed `content.js` is byte-identical to the repo copy).
 

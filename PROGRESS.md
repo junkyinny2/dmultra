@@ -26,6 +26,27 @@
   9/9 + drag 0.2 ms. Probe `unused\probe-nmh.ps1`: host replied, pending consumed,
   File Info on screen.
 
+- Post-release (2026-12-02): published the four tagged releases that were still
+  local. `git push origin master` moved `77cda1 -> 77de30d` (11 commits) and
+  `v0.080`, `v0.081`, `v0.082`, `v0.083` are now on GitHub; the last remote tag
+  had been `v0.079` since 2026-11-24, so the release procedure (D-015) had been
+  left unfinished for four versions even though each zip existed.
+- Post-release (2026-12-02): the drag harness was red with "could not find a
+  visible 'DM Ultra v0.083' window", and that was not an app fault. A leftover A/B
+  build from the v0.082 investigation (`%TEMP%\dmultra-v082-ab.exe`, pid 20332,
+  window "DM Ultra v0.082") was still running; `browser::gui_window` matches *any*
+  window titled "DM Ultra v...", so the exe the harness started handed off to it
+  and exited (`[APP] another instance is already running; asked it to show its
+  window`, 13:11:43 in `logs\dmultra.log`). `checkpoint.ps1` and
+  `test-window-drag-profile.ps1` only looked for a process named exactly
+  `dmultra`, so the stale copy was invisible to both - the same "the harness is
+  wrong, not the app" class as 7.22/7.25. Both now select
+  `ProcessName -like 'dmultra*'` (minus `dmultra-nmh`), and the harness refuses to
+  start by name with the offending process, pid, window title and path.
+  Measured after the fix: 135 drag frames median 0.2 ms (max 0.5), idle median
+  1.2 ms on the direct run; `checkpoint.ps1 test -StopApp` -> 35/35 rust, 9/9
+  extension, 43 drag frames median 0.2 ms, 37 idle frames median 1.0 ms, exit 0.
+
 ## v0.082 (released 2026-12-02)
 - Bug: "Add URL does nothing, no dialog" and "a browser link does not open the
   download box". The user's saved `window_positions."add-url"` was `[2627, 436]`
