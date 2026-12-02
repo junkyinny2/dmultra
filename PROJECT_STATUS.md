@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-02 10:48 - v0.081 released: download status caption buttons (min/max/close) + always-on-top; probe 13/13, suites green [git bb9ed51 master, dirty=0, VERSION 0.081]
+Last checkpoint: 2026-12-02 11:27 - v0.082 released: saved popout positions validated against attached displays (Add URL / File Info was opening off-screen); probe 6/6 + 13/13, suites green [git a561d45 master, dirty=0, VERSION 0.082]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -226,6 +226,7 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-02 11:27 | git a561d45 master dirty=0 | v0.082 released: saved popout positions validated against attached displays (Add URL / File Info was opening off-screen); probe 6/6 + 13/13, suites green
 - 2026-12-02 10:48 | git bb9ed51 master dirty=0 | v0.081 released: download status caption buttons (min/max/close) + always-on-top; probe 13/13, suites green
 - 2026-11-30 | master dirty=0 | v0.080 released: queue export/import + ordering; PARITY_PLAN re-synced with PROGRESS.md; README RSS/feature drift fixed; 34/34 tests; tagged + zipped
 - 2026-11-24 22:17 | git 6835203 master dirty=2 | v0.079 released: real UIA taskbar button removed with ITaskbarList::DeleteTab; transition 11/11 and modes 16/16; tagged, pushed and zipped
