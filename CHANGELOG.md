@@ -64,4 +64,4 @@ in version X". Newest first. Status column: `released` = tagged and published,
 When a version is built, add a `### vX.YYY - <headline>` block under **Unreleased**
 with what changed, what was tested, and what is still owed (tag, zip, publish). When it
 is tagged and published, move the block to the table as one row and set the status.
-Then run `checkpoint.ps1 save -Note "vX.YYY <what>"` (from `C:\dmultra-base`).
+Then run `checkpoint.ps1 save -Note "vX.YYY <what>"` (from `C:\dmultra\dmultra-base`).

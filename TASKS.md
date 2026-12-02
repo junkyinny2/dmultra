@@ -18,7 +18,9 @@ per-version detail. Add new work under **Todo**, newest P0 first.
       (memory files complete and fresh), `save -Note "..."` (stamp a checkpoint).
 - [x] Checkpoint discipline recorded in `AGENTS.md`: save at milestones and before compaction.
 - [x] Repaired the git worktree pointer that the folder cleanup broke (`PROJECT_STATUS.md` 7.9).
-- [x] Proof run: `cd C:\dmultra-base; .\checkpoint.ps1 verify` -> exit 0
+- [x] Proof run: `cd C:\dmultra\dmultra-base; .\checkpoint.ps1 verify` -> exit 0
+      (at the time the tree was at `C:\dmultra-base`; it now lives at
+      `C:\dmultra\dmultra-base`)
       ("PASS memory system is complete and current", measured 2026-11-19).
 
 ### v0.076 follow-up - the three stale GUI scripts + a one-command milestone check (done 2026-11-19)
@@ -381,12 +383,12 @@ checkboxes are stale, so this list is the live version)
 
 | Suite | Command | Today |
 |---|---|---|
-| Compile | `cd C:\dmultra-base; .\build.ps1 check` | 0 errors, 80 warnings |
-| Rust tests | `cd C:\dmultra-base; .\build.ps1 test` | 31 passed, 0 failed (measured 2026-11-24) |
-| Extension tests | `cd C:\dmultra-base; node --test browser-extension/background.test.js browser-extension/content.test.js` | 9 pass, 0 fail (measured 2026-11-19) |
-| Release build | `cd C:\dmultra-base; .\build.ps1 build --release` | ok (kill any running dmultra first) |
-| Memory files | `cd C:\dmultra-base; .\checkpoint.ps1 verify` | must exit 0 |
-| Everything at once | `cd C:\dmultra-base; .\checkpoint.ps1 test -StopApp` | exit 0 (measured 2026-11-24 on the deployed v0.078): rust 31/31, extension 9/9, 44 drag frames median 0.1 ms. `-SkipGui` drops the cursor-dependent harness |
+| Compile | `cd C:\dmultra\dmultra-base; .\build.ps1 check` | 0 errors, 80 warnings |
+| Rust tests | `cd C:\dmultra\dmultra-base; .\build.ps1 test` | 35 passed, 0 failed (measured 2026-12-02) |
+| Extension tests | `cd C:\dmultra\dmultra-base; node --test browser-extension/background.test.js browser-extension/content.test.js` | 9 pass, 0 fail (measured 2026-12-02) |
+| Release build | `cd C:\dmultra\dmultra-base; .\build.ps1 build --release` | ok (kill any running dmultra first) |
+| Memory files | `cd C:\dmultra\dmultra-base; .\checkpoint.ps1 verify` | must exit 0 |
+| Everything at once | `cd C:\dmultra\dmultra-base; .\checkpoint.ps1 test -StopApp` | exit 0 (measured 2026-12-02 on the deployed v0.083): rust 35/35, extension 9/9, 43 drag frames median 0.2 ms, 37 idle frames median 1.0 ms. `-SkipGui` drops the cursor-dependent harness |
 | GUI end-to-end | `pwsh -NoProfile -File .\test-<name>.ps1` (fresh process each: `Add-Type` collides in a reused shell), and stop the running instance before **each** script - they start their own and several leave one running | measured 2026-11-24 on the deployed v0.079 binaries with **real UIA taskbar buttons**: minimize-modes 16/16, tray-only-transition 11/11, minimized-progress 6/6, minimized-capture exit 0, single-instance 4/4; placement 7/7 and startup-registry 6/6 were last measured 2026-11-19 on v0.077 |
 | Frame cost by mode | `pwsh -NoProfile -File .\test-window-drag-profile.ps1` (add `-ChildUrl <url>` to drag with a progress window open) | v0.078: 44 drag frames median 0.1 ms, idle median 0.6 ms. v0.077: 259 drag frames median 0.1 ms (max 1.4), idle median 0.7 ms - works with a maximized app in the foreground via topmost-band escalation. v0.076: drag 0.2 ms plain / 0.6 ms with a popout, idle median 0.7 ms. v0.075 measured 200.5 / 402.7 / 200.6 / 402.2 ms |
 

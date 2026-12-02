@@ -321,5 +321,5 @@ uses, and a "window not found" failure is checked against `logs\dmultra.log` for
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the
 context, the decision and the consequence in that order, then record it with
-`checkpoint.ps1 save -Note "decision D-0NN"` (run from `C:\dmultra-base`).
+`checkpoint.ps1 save -Note "decision D-0NN"` (run from `C:\dmultra\dmultra-base`).
 

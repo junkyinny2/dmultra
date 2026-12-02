@@ -34,12 +34,12 @@ no plugins, no BitTorrent, no eD2K, no accounts, no API service. Two binaries:
 
 | Path | What it is |
 |---|---|
-| `C:\dmultra-base` | The only buildable tree (Rust + egui version). Working dir. |
+| `C:\dmultra\dmultra-base` | The only buildable tree (Rust + egui version). Working dir. (Older notes say `C:\dmultra-base`; that path was the pre-move layout and no longer exists.) |
 | `C:\dmultra` | Deploy target: `dmultra.exe` + `dmultra-nmh.exe`. Has a Defender exclusion because ASR blocks new unsigned exes. |
 | `C:\dmultra\unused\.git` | The real git directory. The cleanup moved it out of `C:\dmultra`, which broke this worktree - see 7.9. |
 | `C:\dmultra\unused\releases` | Historical release zips (`dmultra-v0.064.zip` .. `dmultra-v0.073-20261105.zip`). |
-| `C:\dmultra-base\reference` | IDM reverse-engineering material (ghidra output, `desktop_strings*.txt`, `browser-key.xml`). |
-| `C:\dmultra-base\unused` | Items moved out of the clean tree, including the six `test-*.ps1` regression scripts. Explained in `UNUSED_FILES_LOG.md`. |
+| `C:\dmultra\dmultra-base\reference` | IDM reverse-engineering material (ghidra output, `desktop_strings*.txt`, `browser-key.xml`). |
+| `C:\dmultra\dmultra-base\unused` | Items moved out of the clean tree, including the six `test-*.ps1` regression scripts. Explained in `UNUSED_FILES_LOG.md`. |
 | `%APPDATA%\dmultra` | Runtime state: `state.json`, `logs\dmultra.log` (5 MB rotate), `pending\*.json` (browser queue + `overlay.json` heartbeat), `panic.log`. Migrated automatically from the legacy `idm-rs` folder. |
 
 ## 3. Current state (measured on 2026-11-24, not remembered)
