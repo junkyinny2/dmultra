@@ -239,6 +239,29 @@ per-version detail. Add new work under **Todo**, newest P0 first.
   `dmultra-nmh.exe` in `C:\dmultra` are from this build (FileVersion 0.28.2.0).
   Not pushed to origin yet.
 
+### v0.081 - download status caption buttons + always on top (done 2026-12-02)
+
+- [x] The download status window now offers minimize / maximize / close. Cause: the
+      popout hook added `WS_EX_TOOLWINDOW` (to keep it out of the taskbar), and a tool
+      window is drawn with a small caption that only has a close button.
+      `browser::wakeup::make_unowned` now strips the bit, forces
+      `WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` and asks for one
+      `SWP_FRAMECHANGED` frame refresh; the window stays un-owned. D-027.
+- [x] The maximize button does expand the popout: the popouts stay topmost, and
+      `ShowWindow(SW_MAXIMIZE)` (DefWindowProc's answer to `SC_MAXIMIZE`) cannot
+      expand a topmost window on this shell. `subclass_proc` serves `SC_MAXIMIZE`
+      with `SetWindowPlacement(SW_SHOWMAXIMIZED)`; minimize and restore were
+      already fine. `record_popout_move` ignores maximized windows.
+- [x] Options -> General -> Behavior -> "Always on top" (`Settings.always_on_top`).
+      Applied at creation (`with_window_level`) and live via
+      `ViewportCommand::WindowLevel`, only when the saved value changes.
+      CLI: `dmultra config always-on-top 1|0`.
+- [x] Proof: `build.ps1 check` 0 errors / 80 warnings; `build.ps1 test`
+      34 passed, 0 failed. `unused\probe-popout-caption.ps1` against the deployed
+      binary: 13/13 PASS - caption style bits (min/max/close, no toolwindow),
+      minimize -> iconic -> restore, maximize -> `IsZoomed`, main window topmost
+      with the option on and not topmost with it off.
+
 ## Todo
 
 ### P0 - verify the shipped fixes end-to-end

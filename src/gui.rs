@@ -1109,6 +1109,11 @@ pub struct DmApp {
     /// shown, so the waker can deliver the frame that hides it.
     minimize_watch: Arc<std::sync::atomic::AtomicBool>,
 
+    /// Last `always_on_top` value pushed to the OS. The window level is only
+    /// sent when the setting changes (a command per frame would touch the
+    /// z-order constantly).
+    always_on_top: bool,
+
     // Resizable/reorderable download-list columns
     column_widths: Vec<f32>,
     column_visible: Vec<bool>,
@@ -1126,12 +1131,13 @@ impl DmApp {
                 None
             }
         };
-        let (accent, column_widths, column_visible) = {
+        let (accent, column_widths, column_visible, always_on_top) = {
             let st = manager.lock_ui();
             (
                 ui_accent(&st.settings.accent),
                 column_widths_from_settings(&st.settings),
                 column_visible_from_settings(&st.settings),
+                st.settings.always_on_top,
             )
         };
         {
@@ -1229,6 +1235,7 @@ impl DmApp {
             busy_frames: busy,
             frame_seq,
             minimize_watch,
+            always_on_top,
             column_widths,
             column_visible,
         }
@@ -2406,10 +2413,14 @@ impl eframe::App for DmApp {
             self.track_main_window(ctx);
         }
 
-        // Window behaviour: tray icon and the configured minimize action.
-        let minimize_mode = {
-            let mode = self.manager.lock_ui().settings.minimize_mode.clone();
-            normalize_minimize_mode(&mode)
+        // Window behaviour: tray icon, the configured minimize action and
+        // "always on top".
+        let (minimize_mode, always_on_top) = {
+            let st = self.manager.lock_ui();
+            (
+                normalize_minimize_mode(&st.settings.minimize_mode),
+                st.settings.always_on_top,
+            )
         };
         // Without a tray icon the tray modes would strand the window, so
         // fall back to a plain taskbar minimize.
@@ -2425,6 +2436,26 @@ impl eframe::App for DmApp {
         // popouts are painted by the root frame.
         crate::browser::install_main_hook();
         crate::browser::set_main_window_mode(effective_mode);
+
+        // Always on top: push the saved choice to the OS once, then again
+        // only when Options changes it. Sending a window-level command every
+        // frame would re-assert the z-order constantly.
+        if self.always_on_top != always_on_top {
+            self.always_on_top = always_on_top;
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if always_on_top {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            }));
+            crate::logfile::log(
+                "WINDOW",
+                if always_on_top {
+                    "always on top enabled"
+                } else {
+                    "always on top disabled"
+                },
+            );
+        }
 
         // Apply/OK in the separate Options window activates the parked main
         // window. Keep swallowing that side effect for as long as Options is
@@ -5012,6 +5043,12 @@ impl DmApp {
         key: &str,
         open_pos: egui::Pos2,
     ) {
+        // A maximized window sits at the maximized position; storing that would
+        // reopen the next download at the screen corner with its normal size.
+        // Only real moves of a restored window are remembered.
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
         let current = ctx
             .input(|i| i.viewport().outer_rect)
             .map(|r| [r.min.x, r.min.y]);
@@ -5662,12 +5699,13 @@ pub fn launch(manager: Arc<Manager>, start_hidden: bool) -> Result<()> {
     //     (unless that spot is on a monitor that is no longer attached, in
     //     which case fall back to the centre of the screen);
     //   * otherwise -> centred on the screen's work area.
-    let (remember, saved_pos, saved_size) = {
+    let (remember, saved_pos, saved_size, always_on_top) = {
         let st = manager.lock_ui();
         (
             st.settings.remember_window_pos,
             st.settings.window_pos,
             st.settings.window_size,
+            st.settings.always_on_top,
         )
     };
     let inner_size = if remember {
@@ -5697,6 +5735,11 @@ pub fn launch(manager: Arc<Manager>, start_hidden: bool) -> Result<()> {
         // the window is invisible stops it pumping queued messages for the
         // progress popouts, which freezes them (unclickable/unclosable).
         .with_visible(true)
+        .with_window_level(if always_on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        })
         .with_icon(window_icon()?);
     if let Some(pos) = initial_pos {
         viewport = viewport.with_position(pos);

@@ -242,6 +242,28 @@ Options remains open after such a change and for one last short window after it 
 Consequence: suppression is scoped to a real mode change to `tray` and is never left on;
 the activation rule itself (D-023) stays intact for normal taskbar-button clicks.
 
+### D-027 Download status windows are normal, un-owned top-level windows - locked (2026-12-02)
+The progress popout used to be given `WS_EX_TOOLWINDOW` in
+`browser::wakeup::make_unowned` for one reason: to keep it out of the taskbar. A tool
+window, however, is drawn with a small caption that only offers a **close** button - the
+user asked for minimize / maximize / close on the download status box, and those cannot be
+added while the window is a tool window. `make_unowned` now removes the bit, forces
+`WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` onto `GWL_STYLE`, and refreshes the
+non-client area once with `SWP_FRAMECHANGED` (guarded so the several-per-second hook
+refresh costs reads only). The window is still un-owned (`GWL_HWNDPARENT` cleared) so
+minimizing the main window does not minimize it.
+Consequence: the popout now has its own taskbar button, and that is deliberate - it is the
+standard way back after the new minimize button is used; hiding the window on close still
+removes the button. Do not "restore" `WS_EX_TOOLWINDOW` or the caption buttons disappear
+again. The other dialogs (Options, Add URL, Delete confirm, Scheduler, Site Grabber) are
+unchanged.
+Related trap: the progress popout stays `WS_EX_TOPMOST` (it must float above the main
+window), and `ShowWindow(SW_MAXIMIZE)` - what `DefWindowProc` runs for `SC_MAXIMIZE` -
+cannot expand a topmost window on this shell (it only moves it to the maximized position,
+size unchanged, `IsZoomed` false). `subclass_proc` therefore answers `SC_MAXIMIZE` with
+`SetWindowPlacement(SW_SHOWMAXIMIZED)`, and `record_popout_move` ignores maximized
+windows. Do not "simplify" the maximize back to DefWindowProc or drop the topmost flag.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

@@ -888,6 +888,7 @@ async fn run_cmd(st: Arc<Mutex<State>>, limiter: Arc<limiter::SpeedLimiter>, cmd
                     println!("monitor-clipboard {}", s.settings.monitor_clipboard);
                     println!("auto-startup     {}", s.settings.auto_startup);
                     println!("minimize-mode    {}", s.settings.minimize_mode);
+                    println!("always-on-top    {}", s.settings.always_on_top);
                 }
                 (Some(k), Some(v)) => match k {
                     "max-connections" => {
@@ -910,6 +911,9 @@ async fn run_cmd(st: Arc<Mutex<State>>, limiter: Arc<limiter::SpeedLimiter>, cmd
                             return Err(anyhow!("minimize-mode must be taskbar, taskbar_tray or tray"));
                         }
                         s.settings.minimize_mode = mode;
+                    }
+                    "always-on-top" => {
+                        s.settings.always_on_top = v == "1" || v.eq_ignore_ascii_case("true");
                     }
                     _ => return Err(anyhow!("unknown setting {k:?}")),
                 },

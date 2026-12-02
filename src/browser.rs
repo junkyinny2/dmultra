@@ -1027,7 +1027,8 @@ pub fn set_popout_open(open: bool) {
 #[cfg(not(windows))]
 pub fn set_popout_open(_open: bool) {}
 
-/// Hook and un-own every popout window that currently exists.
+/// Hook every popout window that currently exists and make the download status
+/// windows independent top-level windows with the normal caption buttons.
 ///
 /// Matches download progress windows by their `Download status - ` title
 /// prefix (the filename can change between frames) and the known dialogs by
@@ -1099,6 +1100,7 @@ mod wakeup {
     const SW_HIDE: i32 = 0;
     const SW_SHOW: i32 = 5;
     const SW_RESTORE: i32 = 9;
+    const SW_SHOWMAXIMIZED: u32 = 3;
 
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOZORDER: u32 = 0x0004;
@@ -1141,6 +1143,7 @@ mod wakeup {
         fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
         pub(super) fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
         fn GetWindowPlacement(hwnd: isize, placement: *mut WindowPlacement) -> c_int;
+        fn SetWindowPlacement(hwnd: isize, placement: *const WindowPlacement) -> c_int;
         fn DefWindowProcW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
         fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> c_int;
         fn IsWindow(hwnd: isize) -> c_int;
@@ -1734,8 +1737,10 @@ mod wakeup {
 
     /// Subclass every popout window that currently exists so its title-bar X
     /// (and Alt+F4) hides it immediately, without waiting for eframe's frame
-    /// scheduling, and un-own the download progress windows so they cannot be
-    /// minimized together with the main window.
+    /// scheduling. Download status windows are also made independent normal
+    /// windows (un-owned, with minimize / maximize / close in the caption) so
+    /// they cannot be minimized together with the main window and offer the
+    /// standard caption buttons.
     ///
     /// Download windows are matched by title *prefix* (`Download status - `),
     /// not by exact title: the filename in the title can change (e.g.
@@ -1816,27 +1821,94 @@ mod wakeup {
     /// `GWLP_WNDPROC`: index of the window-procedure pointer.
     const GWLP_WNDPROC: i32 = -4;
 const GWL_HWNDPARENT: i32 = -8;
+const GWL_STYLE: i32 = -16;
 const GWL_EXSTYLE: i32 = -20;
 const WS_EX_TOOLWINDOW: i32 = 0x00000080;
+const WS_MINIMIZEBOX: isize = 0x0002_0000;
+const WS_MAXIMIZEBOX: isize = 0x0001_0000;
+const WS_SYSMENU: isize = 0x0008_0000;
+const SWP_NOMOVE: u32 = 0x0002;
+const SWP_FRAMECHANGED: u32 = 0x0020;
 
-    /// Make a window unowned (independent) so it doesn't get minimized
-    /// when its owner window is minimized. Idempotent: the periodic refresh
-    /// calls this several times per second.
+    /// Make a download status window a normal top-level window: un-owned (so
+    /// minimizing the main window does not minimize it too) and decorated with
+    /// the standard minimize / maximize / close buttons.
+    ///
+    /// It used to be given `WS_EX_TOOLWINDOW` to keep it out of the taskbar,
+    /// but Windows draws a tool window with a small caption that only offers a
+    /// close button - that is why the download status window had no minimize
+    /// or maximize button. The taskbar button a normal window brings with it
+    /// is also the standard way back after minimizing it.
+    ///
+    /// Idempotent: the periodic refresh calls this several times per second, so
+    /// every style write is guarded and the frame refresh only runs when a
+    /// style bit actually changed.
     pub(super) fn make_unowned(hwnd: isize) {
         unsafe {
             let owner = GetWindowLongPtrW(hwnd, GWL_HWNDPARENT);
-            let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let has_tool = exstyle & WS_EX_TOOLWINDOW as isize != 0;
             if owner != 0 {
                 SetWindowLongPtrW(hwnd, GWL_HWNDPARENT, 0);
             }
-            if !has_tool {
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle | WS_EX_TOOLWINDOW as isize);
+            let exstyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let had_tool = exstyle & WS_EX_TOOLWINDOW as isize != 0;
+            if had_tool {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exstyle & !(WS_EX_TOOLWINDOW as isize));
+            }
+            // A caption only offers the buttons its window style allows; make
+            // sure all three are offered even if the viewport was created
+            // with a narrower set.
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let wanted = WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+            let mut frame_changed = had_tool;
+            if style & wanted != wanted {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style | wanted);
+                frame_changed = true;
+            }
+            // Style changes only reach the non-client area (the caption and
+            // its buttons) on the next frame calculation; ask for it once.
+            if frame_changed {
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
             // If the window is currently minimized, restore it
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
             }
+        }
+    }
+
+    /// Maximize a popout from the caption's maximize button or a title-bar
+    /// double-click.
+    ///
+    /// `DefWindowProc` answers `SC_MAXIMIZE` with `ShowWindow(SW_MAXIMIZE)`,
+    /// which on this shell does **not** expand a `WS_EX_TOPMOST` window - it
+    /// only moves it to the maximized position and keeps its size. The
+    /// popouts are topmost on purpose (they must stay above the main window),
+    /// so the maximize is served with `SetWindowPlacement` instead, which
+    /// works while the window stays topmost. Restoring (`SC_RESTORE`) is left
+    /// to `DefWindowProc`, which handles it correctly.
+    ///
+    /// Measured on this machine: `ShowWindow(SW_MAXIMIZE)` -> zoomed=false,
+    /// rect unchanged at (-8,-8); `SetWindowPlacement(SW_SHOWMAXIMIZED)` ->
+    /// zoomed=true, rect = work area. See unused\probe-popout-caption.ps1.
+    fn maximize_popout(hwnd: isize) {
+        unsafe {
+            let mut placement = WindowPlacement {
+                length: std::mem::size_of::<WindowPlacement>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(hwnd, &mut placement) == 0 {
+                return;
+            }
+            placement.show_cmd = SW_SHOWMAXIMIZED;
+            SetWindowPlacement(hwnd, &placement);
         }
     }
 
@@ -1851,6 +1923,8 @@ const WS_EX_TOOLWINDOW: i32 = 0x00000080;
     extern "system" fn subclass_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
         const WM_CLOSE: u32 = 0x0010;
         const WM_NCDESTROY: u32 = 0x0082;
+        const WM_SYSCOMMAND: u32 = 0x0112;
+        const SC_MAXIMIZE: usize = 0xF030;
         const SW_HIDE: i32 = 0;
 
         let previous = hooked()
@@ -1868,6 +1942,13 @@ const WS_EX_TOOLWINDOW: i32 = 0x00000080;
             unsafe {
                 ShowWindow(hwnd, SW_HIDE);
             }
+        } else if msg == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_MAXIMIZE {
+            // The popouts are topmost, and `ShowWindow(SW_MAXIMIZE)` (what
+            // DefWindowProc does with SC_MAXIMIZE) cannot expand a topmost
+            // window on this shell. Serve the caption button ourselves.
+            debug_log("popout SC_MAXIMIZE -> SetWindowPlacement");
+            maximize_popout(hwnd);
+            return 0;
         } else if msg == WM_ENTERSIZEMOVE {
             // A popout is painted by the root frame, so dragging one puts the
             // same load on the GUI thread as dragging the main window.

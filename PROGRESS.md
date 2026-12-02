@@ -1,5 +1,34 @@
 # DM Ultra — Progress log
 
+## v0.081 (released 2026-12-02)
+- Download status window caption: `browser::wakeup::make_unowned` no longer adds
+  `WS_EX_TOOLWINDOW` to `Download status - ` windows. Windows draws a tool window
+  with a small caption that only offers a close button, which is why the popout had
+  no minimize or maximize button. The window is still un-owned (so minimizing the
+  main window does not minimize it) and its style is forced to
+  `WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`, with one `SWP_FRAMECHANGED`
+  refresh per real style change. Consequence recorded as D-027: the popout now has
+  its own taskbar button, which is the standard way back after minimizing it.
+- The popouts are `WS_EX_TOPMOST` on purpose, and on this shell
+  `ShowWindow(SW_MAXIMIZE)` - what `DefWindowProc` does with `SC_MAXIMIZE` - cannot
+  expand a topmost window: it only moves it to the maximized position and keeps its
+  size (measured: zoomed=false, rect unchanged). The popout wndproc hook now serves
+  the caption maximize (and a title-bar double-click, which becomes the same
+  `SC_MAXIMIZE`) with `SetWindowPlacement(SW_SHOWMAXIMIZED)`, which does expand a
+  topmost window (measured: zoomed=true, rect = work area). `SC_RESTORE` stays with
+  `DefWindowProc`; it restores normally. `record_popout_move` ignores maximized
+  windows so the corner does not become the remembered position.
+- Options -> General -> Behavior -> "Always on top" (`Settings.always_on_top`,
+  default off, serde-defaulted so existing `state.json` keeps loading). Applied at
+  window creation with `ViewportBuilder::with_window_level` and live after Apply/OK
+  with `ViewportCommand::WindowLevel(AlwaysOnTop|Normal)`, sent only when the value
+  changed. CLI: `dmultra config always-on-top 1|0` (also listed by `config`).
+- `build.ps1 check` 0 errors / 80 warnings (baseline), `build.ps1 test` 34 passed,
+  0 failed. Live probe against the deployed binary
+  (`unused\probe-popout-caption.ps1`) 13/13 PASS: caption style bits, minimize ->
+  iconic -> restore, maximize -> IsZoomed, main window topmost with the option on
+  and not topmost with it off.
+
 ## v0.080 (released 2026-11-30)
 - Queue export/import + ordering: `State::export_queues_json()`,
   `State::import_queues_json()` (merge + dedupe, always keeps the main queue) and

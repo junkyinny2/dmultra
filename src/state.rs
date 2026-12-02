@@ -359,6 +359,10 @@ pub struct Settings {
     /// Restore the main window and secondary dialogs to their last known
     /// positions on launch.
     pub remember_window_pos: bool,
+    /// Keep the main window above all other application windows
+    /// (Options -> General -> Behavior -> "Always on top").
+    #[serde(default)]
+    pub always_on_top: bool,
     /// Last known outer positions for secondary OS windows, keyed by a
     /// stable dialog name (for example `add-url` or `dl-progress`).
     #[serde(default)]
@@ -528,6 +532,7 @@ impl Default for Settings {
             list_col_widths: Vec::new(),
             list_col_visible: vec![true; 8],
             remember_window_pos: true,
+            always_on_top: false,
             window_positions: std::collections::BTreeMap::new(),
             browser_show_file_info: false,
             play_completion_sound: true,

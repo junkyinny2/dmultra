@@ -47,12 +47,13 @@ no plugins, no BitTorrent, no eD2K, no accounts, no API service. Two binaries:
 | Check | Result |
 |---|---|
 | `.\build.ps1 check` | `Finished`, 0 errors, 80 warnings (the accepted baseline). |
-| `.\build.ps1 test` | **31 passed, 0 failed** - re-run 2026-11-24 after the v0.079 taskbar changes. |
+| `.\build.ps1 test` | **34 passed, 0 failed** - re-run 2026-12-02 after the v0.081 caption/always-on-top changes. |
 | `node --test browser-extension/background.test.js browser-extension/content.test.js` | **9 pass, 0 fail**. |
 | Frame cost by mode (`test-window-drag-profile.ps1`, v0.078) | 44 drag frames median 0.1 ms, idle median 0.6 ms, exit 0 - measured with VS Code maximized over the desktop, which the harness handles by escalating to the topmost band (7.23). v0.077 was 259 drag frames at 0.1 ms (max 1.4 ms), idle median 0.7 ms; v0.076 was 0.2 ms plain / 0.6 ms with a popout. |
 | GUI end-to-end scripts | On 2026-11-24 against the deployed v0.079 binaries, and now asserting the **shell's real UIA taskbar buttons** instead of `WS_EX_TOOLWINDOW`: tray-only-transition **11/11** and minimize-modes **16/16** (traces print `taskbarButtons=1:dmultra - 1 running window` in the two taskbar modes, `taskbarButtons=0:` in tray-only). minimized-progress 6/6, minimized-capture exit 0, single-instance 4/4 also re-run on v0.079; placement 7/7 and startup-registry 6/6 were last measured 2026-11-19 on v0.077. Each runs in a fresh shell (`Add-Type` collides in a reused one) and needs the previous instance stopped **first**. |
 | `.\checkpoint.ps1 test -StopApp` (v0.079) | exit 0: `rust unit tests 31 passed, 0 failed`, `extension tests 9 of 9 pass, 0 fail`, `44 drag frames median 0.1 ms`, 102 idle frames median 0.5 ms. `-SkipGui` runs the same two non-desktop suites. Measured 2026-11-24. |
-| Release binaries | `C:\dmultra\dmultra.exe` 15,726,080 B (SHA256 `E80602DE...`) and `C:\dmultra\dmultra-nmh.exe` 506,880 B (SHA256 `1E6B6AAE...`), built 2026-11-30 from `VERSION` 0.080. The title bar reads "DM Ultra v0.080". File/ProductVersion 0.28.2.0 (package version, D-014). Both files carry the `ALL APPLICATION PACKAGES` read-and-execute grant (D-018; verified inherited `(I)(RX)` + explicit `(RX)`). Older binaries kept for A/B: `C:\dmultra\unused\dmultra-v0077.exe`, `C:\dmultra\unused\dmultra-v0078.exe`. |
+| v0.081 live probe | `unused\probe-popout-caption.ps1` against the deployed v0.081: **13/13 PASS** - the real "Download status" window has `WS_SYSMENU`/`WS_MINIMIZEBOX`/`WS_MAXIMIZEBOX` and no `WS_EX_TOOLWINDOW`; `SC_MINIMIZE` -> `IsIconic` -> restore; `SC_MAXIMIZE` -> `IsZoomed`; the main window carries `WS_EX_TOPMOST` with `config always-on-top 1` and not with `0`. State is backed up and restored. Measured 2026-12-02. |
+| Release binaries | `C:\dmultra\dmultra.exe` 15,714,816 B (SHA256 `8C659F3D...`) and `C:\dmultra\dmultra-nmh.exe` 506,880 B (SHA256 `1E6B6AAE...`), built 2026-12-02 from `VERSION` 0.081. The title bar reads "DM Ultra v0.081". File/ProductVersion 0.28.2.0 (package version, D-014). Both files carry the `ALL APPLICATION PACKAGES` read-and-execute grant (D-018; verified inherited `(I)(RX)` + explicit `(RX)`). Older binaries kept for A/B: `C:\dmultra\unused\dmultra-v0077.exe`, `C:\dmultra\unused\dmultra-v0078.exe`. |
 | Version strings | `Cargo.toml` 0.28.2 = `EXT_VERSION` (`env!("CARGO_PKG_VERSION")`) = generated and on-disk extension manifest 0.28.2. `VERSION` 0.080 is the release counter (title bar, About, tags) and is deliberately independent of the package version - see D-014. |
 | Git | On `master`, reached with `git checkout --ignore-other-worktrees master`: the branch was locked to the stale `C:/dmultra/unused` worktree, which is why HEAD was detached. v0.080 release commit (this checkpoint), tag `v0.080`; earlier tags `v0.074` (`385cc3a`), `v0.075`, `v0.076`, `v0.077`, `v0.078`, `v0.079` (`6835203`). `unused/` and `reference/` are ignored (D-019); the eight `test-*.ps1` scripts are tracked. Remote `https://github.com/junkyinny2/dmultra.git`; other branch `tauri-gui` (abandoned non-egui GUI). |
 | Release zips | `C:\dmultra\unused\releases\dmultra-v0.074-20261119.zip` .. `dmultra-v0.078-20261124.zip` and `dmultra-v0.079-20261124.zip` - each the source tree plus both exes under a `dmultra-vX.YYY/` folder (v0.079 has 110 entries, including both rewritten GUI suites). Both v0.079 exes extracted from the zip match the deployed files byte-for-byte (SHA256 `1C27C8D4...` and `1E6B6AAE...`). |
@@ -100,6 +101,16 @@ needed -> the GUI reads the pending queue every frame (`browser::take_pending`) 
 `postdownload::on_complete` -> `hooks::notify` (log + webhooks) -> `State::save`.
 
 ## 5. Just finished (v0.074 + v0.075 - committed, tagged, zipped, deployed 2026-11-19)
+
+- v0.081 (2026-12-02): the "Download status" window has the standard minimize /
+  maximize / close caption buttons - the popout hook no longer turns it into a
+  `WS_EX_TOOLWINDOW` (a tool window only offers X) and forces
+  `WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX`. Because popouts are topmost and
+  `ShowWindow(SW_MAXIMIZE)` cannot expand a topmost window on this shell, the popout
+  wndproc answers `SC_MAXIMIZE` with `SetWindowPlacement(SW_SHOWMAXIMIZED)` (D-027).
+  Options -> General -> Behavior gained "Always on top"
+  (`Settings.always_on_top`, CLI `config always-on-top`), applied at creation and
+  live via `ViewportCommand::WindowLevel`. Probe 13/13, tests 34/34.
 
 - The "Download status" popout **Open** button and the list's "Open File" now use the
   shell open verb (`ShellExecuteW "open"`, plain FFI in `gui.rs`) instead of
@@ -162,8 +173,9 @@ needed -> the GUI reads the pending queue every frame (`browser::take_pending`) 
 
 ## 8. Exact next steps
 
-1. v0.079 is released: `6835203` tagged `v0.079`, pushed, zipped with both exes and the
-   deployed hashes re-verified. No further release action is due.
+1. v0.081 is released: tagged `v0.081`, both exes deployed to `C:\dmultra`, zip in
+   `C:\dmultra\unused\releases\dmultra-v0.081-20261202.zip`, `unused\probe-popout-caption.ps1`
+   13/13. No further release action is due.
 2. Reload the browser extension so the deployed `content.js` in
    `C:\dmultra\browser-extension` is the running one, then confirm the "Download this
    video" button disappears within ~6 s of pausing or hiding the video (the 2 s heartbeat

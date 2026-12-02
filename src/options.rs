@@ -2253,6 +2253,7 @@ impl SettingsDialog {
                 hit,
                 &[
                     ("Remember window positions", "Restore the main window and dialogs to their last positions (and the main window size) on launch."),
+                    ("Always on top", "Keep the main window above all other application windows."),
                     ("Keep Awake While Downloading", "Prevent the system from sleeping while downloads are active."),
                 ],
             ) {
@@ -2260,6 +2261,11 @@ impl SettingsDialog {
                     let mut first = true;
                     srow!(self, ui, pal, first, drawn, hit, "Remember window positions", "Restore the main window and dialogs to their last positions (and the main window size) on launch.", |ui| {
                         if toggle(ui, pal, &mut self.draft.remember_window_pos).clicked() {
+                            self.set_dirty();
+                        }
+                    });
+                    srow!(self, ui, pal, first, drawn, hit, "Always on top", "Keep the main window above all other application windows.", |ui| {
+                        if toggle(ui, pal, &mut self.draft.always_on_top).clicked() {
                             self.set_dirty();
                         }
                     });
