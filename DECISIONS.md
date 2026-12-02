@@ -317,6 +317,24 @@ uses, and a "window not found" failure is checked against `logs\dmultra.log` for
 `another instance is already running` before the app is blamed. A/B builds placed beside
 `C:\dmultra\unused` must be stopped after use.
 
+### D-031 The video download panel is a labelled Win32 pill and detection sniffs response content types - locked (2026-12-02)
+The overlay had shrunk to a 26x26 arrow icon, and only URLs ending in a media
+extension raised it, so "Download this video" was effectively missing over
+MSE/`blob:` videos (YouTube, many DASH/HLS players) and hard to notice elsewhere.
+`overlay.rs` now paints a 190x32 labelled pill (download glyph + "Download this video"
++ dropdown chevron) with a 320-wide quality menu, still as its own topmost
+`WS_EX_LAYERED | WS_EX_NOACTIVATE` window - it is not a DOM element, and the earlier
+no-DOM rule stands. `background.js` also listens to `webRequest.onResponseStarted`
+with `['responseHeaders']`, maps the response `Content-Type` to a format, ranks
+manifests (m3u8/mpd) above whole files above segments, and never offers a `.ts`/
+`.m4s` segment. `overlay::poll_file()` parses `overlay.json` only when its mtime
+changed and treats `videoOverlayHide` as an immediate hide.
+Consequence: do not shrink the panel back to an icon, do not drop the content-type
+listener, and never re-parse an unchanged heartbeat every frame (that produced the
+`OVERLAY ignored update` flood and the ghost button). Adaptive streams are offered as
+their detected video URL; merging adaptive audio+video needs a separate, explicit
+step (FFmpeg remux or muxing) and is not implied by this decision.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

@@ -14,13 +14,15 @@ in version X". Newest first. Status column: `released` = tagged and published,
   leftover A/B build (`dmultra-v082-ab.exe`) can no longer take the harness's
   single-instance handoff and turn the suite red (`PROJECT_STATUS.md` 7.26). Re-measured
   green on the deployed v0.083: 35/35 rust, 9/9 extension, 43 drag frames median 0.2 ms.
-- The manual `chrome://extensions` -> Reload from v0.075 is still the only outstanding
-  user-side step (the deployed `content.js` is byte-identical to the repo copy).
+- The manual `chrome://extensions` -> Reload is still the only outstanding user-side
+  step: the v0.084 sync rewrote the Chrome-loaded copy to 0.28.3, but the browser must
+  reload to run the new `background.js` (content-type sniffing) and manifest.
 
 ## Released history
 
 | Version | Status | Headline |
 |---|---|---|
+| v0.084 | tagged + zip | The "Download this video" panel is back and unmistakable: `overlay.rs` now draws a labelled 190x32 pill (download glyph + text + dropdown chevron) instead of a 26x26 arrow, still a separate topmost Win32 window per D-012. Video detection also reads the response `Content-Type` (`background.js` -> `webRequest.onResponseStarted`), so extensionless/MSE sources (YouTube, DASH, HLS) raise the panel and not just URLs ending in a media extension. The GUI parses `overlay.json` only when it changes (`overlay::poll_file`), which removes the per-frame `OVERLAY ignored update` spam and the lingering button. Probe: the real `DMUVideoOverlay` window was visible at the video's top-right (190x32). |
 | v0.083 | tagged + zip | Browser integration self-repair: Chrome was running an unpacked copy of the extension loaded months earlier from `Downloads\browser-extension` (v0.28.0). The extension id is pinned by the manifest `key`, so the old copy stayed accepted by the native host while its scripts silently stopped intercepting link clicks. `browser::sync_installed_extension_copies()` now reads the Chrome/Edge/Brave profile databases (`Secure Preferences`/`Preferences`), finds every `browser-extension` folder a profile points at and refreshes it from the files embedded in the binary - at GUI startup and from `dmultra browser`. D-029. |
 | v0.082 | tagged + zip | Saved popout positions are validated against the attached displays before use. A remembered `add-url` spot of `[2627, 436]` on a 1920-wide desktop made the Add URL / File Info window (and therefore every browser capture with "Ask before downloading browser links" on) open off-screen, so it looked like nothing happened; the progress popout had the same hole (`saved_position`, `dl-progress` positions and the Options position now all fall back to centring, with a `WINDOW` log line). New project-memory rule D-028. |
 | v0.081 | tagged + zip | The download status window gets the standard minimize / maximize / close caption buttons again: the popout is no longer given `WS_EX_TOOLWINDOW` (a tool window only offers a close button) and its style is forced to carry `WS_MINIMIZEBOX`/`WS_MAXIMIZEBOX` (D-027). New Options -> General -> Behavior -> "Always on top" (`Settings.always_on_top`, `dmultra config always-on-top 1`) keeps the main window above the other applications and is applied live through `ViewportCommand::WindowLevel`. |

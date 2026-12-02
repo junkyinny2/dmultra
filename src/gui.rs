@@ -2681,51 +2681,12 @@ impl eframe::App for DmApp {
         }
 
         // Poll the video overlay heartbeat written by the native messaging
-        // host. The overlay module owns the Win32 button thread. Reading and
-        // parsing the heartbeat file and re-checking the foreground process is
-        // far too much work for a frame whose only job is to follow a drag.
+        // host. The overlay module owns the Win32 button thread and does the
+        // parsing itself (changed file only, so an identical payload is not
+        // re-applied every frame and stale heartbeats hide the button).
         #[cfg(windows)]
         if !dragging {
-            let overlay_path = crate::state::state_dir().join("pending").join("overlay.json");
-            let mut fed = false;
-            if let Ok(meta) = std::fs::metadata(&overlay_path) {
-                if let Ok(modified) = meta.modified() {
-                    if modified.elapsed().unwrap_or(std::time::Duration::from_secs(999))
-                        < std::time::Duration::from_secs(6)
-                    {
-                        if let Ok(data) = std::fs::read_to_string(&overlay_path) {
-                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) {
-                                let url = v.get("url").and_then(|s| s.as_str()).unwrap_or("");
-                                let referer = v.get("referer").and_then(|s| s.as_str()).unwrap_or("");
-                                let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("");
-                                let format = v.get("format").and_then(|s| s.as_str()).unwrap_or("");
-                                let x = v.get("x").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
-                                let y = v.get("y").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
-                                let w = v.get("w").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
-                                let h = v.get("h").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
-                                let mut qualities = Vec::new();
-                                if let Some(qs) = v.get("qualities").and_then(|q| q.as_array()) {
-                                    for q in qs {
-                                        let label = q.get("label").and_then(|s| s.as_str()).unwrap_or("");
-                                        let u = q.get("url").and_then(|s| s.as_str()).unwrap_or("");
-                                        if !u.is_empty() {
-                                            qualities.push((label.to_string(), u.to_string()));
-                                        }
-                                    }
-                                }
-                                crate::overlay::update_overlay(
-                                    url, referer, title, format, qualities, x, y, w, h,
-                                );
-                                fed = true;
-                            }
-                        }
-                    }
-                }
-            }
-            if !fed {
-                crate::overlay::hide_overlay();
-            }
-            crate::overlay::tick();
+            crate::overlay::poll_file();
         }
 
         // -------------------------------------------------------------------

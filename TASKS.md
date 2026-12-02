@@ -6,6 +6,34 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Done
 
+### v0.084 - the "Download this video" panel is visible and detection is broadened (done 2026-12-02)
+
+- [x] Root-caused the missing popup: the overlay had shrunk to a 26x26 arrow icon
+      (present but unnoticeable) and detection only matched media file extensions, so
+      MSE/`blob:` videos (YouTube, many DASH/HLS players) never raised it. The Ghidra
+      material in `reference/idm-ghidra-decompile` was checked first - it is IDM's
+      download engine (chunk lists, header parser, temp files), not the video popup.
+- [x] `src/overlay.rs`: labelled 190x32 pill (download glyph + "Download this video" +
+      dropdown chevron) with a 320-wide quality menu, `WS_EX_LAYERED` added; still a
+      separate topmost `WS_EX_NOACTIVATE` window (D-002/D-012/D-031).
+- [x] `overlay::poll_file()` parses `pending\overlay.json` only on a changed mtime,
+      hides immediately on `videoOverlayHide` or a stale file, and `gui.rs` now just
+      calls it. The old per-frame parse and its `OVERLAY ignored update` spam are gone.
+- [x] `browser-extension/background.js`: `webRequest.onResponseStarted` with
+      `['responseHeaders']` sniffs the response `Content-Type`, maps `video/*` /
+      mpegurl / dash+xml to a format, ranks manifests > whole files > segments, and
+      never offers `.ts`/`.m4s` segments.
+- [x] Tests: extension **10/10** (new content-type case), Rust **35/35**,
+      `build.ps1 check` 0 errors / 80 warnings; release build OK; both exes deployed to
+      `C:\dmultra` with the AppContainer `(RX)` grants; `dmultra browser` regenerated
+      `C:\dmultra\browser-extension` (0.28.3) and refreshed the Chrome-loaded copy.
+- [x] Live proof: a fake heartbeat with a rect inside the foreground Chrome window
+      created the real `DMUVideoOverlay`, **visible**, at the video's top-right
+      (190x32, `(1098,185)-(1288,217)`); the log shows one `OVERLAY show candidate`
+      and one `OVERLAY hidden` and no spam. Probe: `C:\tmp\probe_overlay.ps1`.
+- [ ] Human step: `chrome://extensions` -> Reload so Chrome runs the 0.28.3 scripts,
+      then play a video and confirm the "Download this video" pill appears.
+
 ### Persistent memory system (the `agents2.md` request) - built 2026-11-18
 
 - [x] Inspected the whole project (25 modules in `src/`, extension, build, deploy, git, runtime state).
@@ -334,10 +362,11 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 - [x] Fix the three scripts that still assert an *iconic* minimize - done, see
       the "v0.076 follow-up" section above: they now assert out-of-sight plus the
       taskbar button, and all three exit 0 against the deployed v0.076.
-- [ ] Reload the browser extension (chrome://extensions -> Reload) so the deployed
-      `content.js` in `C:\dmultra\browser-extension` is the one actually running, then
-      confirm the "Download this video" button disappears within ~6 s of pausing or
-      hiding the video - that is the 2 s heartbeat plus `STALE_AFTER`.
+- [ ] Reload the browser extension (chrome://extensions -> Reload) so the 0.28.3
+      `content.js`/`background.js` in `C:\dmultra\browser-extension` are the running
+      ones (the v0.084 sync already rewrote the Chrome-loaded copy), then play a video
+      and confirm the labelled "Download this video" pill appears and disappears within
+      ~6 s of pausing or hiding the video - that is the 2 s heartbeat plus `STALE_AFTER`.
 
 ### P1 - remaining IDM parity gaps (from `PARITY_PLAN.md` phases 2-8; that file's
 checkboxes are stale, so this list is the live version)
@@ -354,7 +383,9 @@ checkboxes are stale, so this list is the live version)
 - [ ] FTP: directory listing and active-mode fallback (resume + PASV already work).
 - [ ] HTTP: HTTP/2 and keep-alive tuning, `Range` fallbacks, 416 recovery.
 - [ ] Extension panel: per-link actions, "Download all links", media list.
-- [ ] Video sniffing: MSE segment capture, per-site rules, quality/track selection UI.
+- [~] Video sniffing: MSE/`blob:` detection shipped in v0.084 (response `Content-Type`
+      sniffing via `onResponseStarted`); per-site rules, an adaptive audio+video merge
+      and a track/resolution selection UI are still missing.
 - [ ] Native messaging: reconnect, multi-profile support, Firefox manifest install path.
 - [ ] Options -> Doctor: browser-integration self-check (extension, NM host, registry).
 - [ ] DASH: built-in fMP4 remux without FFmpeg; representation selection UI.

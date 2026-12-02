@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-02 13:28 - published v0.080-v0.083 (origin/master 77de30d, tags pushed); drag harness + checkpoint.ps1 detect any dmultra* GUI copy after a leftover dmultra-v082-ab.exe stole the handoff (7.26/D-030); suite 35/35 + 9/9 + drag 0.2 ms, exit 0 [git 77de30d master, dirty=7, VERSION 0.083]
+Last checkpoint: 2026-12-02 15:20 - v0.084: the "Download this video" popup is a labelled 190x32 Win32 pill again (not a 26x26 icon) and detection now sniffs the response Content-Type so MSE/blob/YouTube videos raise it; `overlay::poll_file` parses only a changed heartbeat (the per-frame spam is gone). Live probe: the real `DMUVideoOverlay` was visible over the video. ext 10/10, rust 35/35, deployed v0.084 + extension 0.28.3 [git master, VERSION 0.084]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -55,11 +55,11 @@ no plugins, no BitTorrent, no eD2K, no accounts, no API service. Two binaries:
 | v0.081 live probe | `unused\probe-popout-caption.ps1` against the deployed v0.081: **13/13 PASS** - the real "Download status" window has `WS_SYSMENU`/`WS_MINIMIZEBOX`/`WS_MAXIMIZEBOX` and no `WS_EX_TOOLWINDOW`; `SC_MINIMIZE` -> `IsIconic` -> restore; `SC_MAXIMIZE` -> `IsZoomed`; the main window carries `WS_EX_TOPMOST` with `config always-on-top 1` and not with `0`. State is backed up and restored. Measured 2026-12-02. |
 | v0.082 live probe | `unused\probe-popout-onscreen.ps1` with `window_positions."add-url"` and `"dl-progress-last"` seeded at (3000,300) on a 1920-wide desktop: the real Add URL window opened at (717,388) and the real download status window at (1404,220), both on screen, and `WINDOW ignoring off-screen saved position for "add-url"` was logged once (deduped). **6/6 PASS**. `unused\probe-addurl-click.ps1` clicks the actual toolbar button with the user's stale `add-url` position still saved: dialog at (717,388), on screen, 1 guard log line. Both measured 2026-12-02. |
 | v0.083 live probes | `unused\probe-nmh.ps1` writes one native-messaging frame into `dmultra-nmh.exe`: host replies, pending request consumed, GUI opens File Info **on screen** (proves Chrome's half of the chain without Chrome). `unused\probe-ext-sync.ps1` restores the stale 0.28.0 extension copy into `Downloads\browser-extension`, launches the GUI, and asserts the files become 0.28.2 (hashes match the deployed copy), one `EXT refreshed stale installed extension copy` line, and no rewrite on the next launch: **4/4 PASS**. `checkpoint.ps1 test -SkipGui` green (35 unit tests, 9/9 extension). The drag harness could not engage its synthesized drag on 2026-12-02 once Chrome held the foreground (it throws before measuring; the same frame path measured 0.1-0.2 ms in the v0.081/v0.082 runs). Measured 2026-12-02. |
-| Release binaries | `C:\dmultra\dmultra.exe` 15,725,056 B (SHA256 `65533AEE...`) and `C:\dmultra\dmultra-nmh.exe` 506,880 B (SHA256 `1E6B6AAE...`), built 2026-12-02 from `VERSION` 0.083. The title bar reads "DM Ultra v0.083". File/ProductVersion 0.28.2.0 (package version, D-014). Both files carry the `ALL APPLICATION PACKAGES` read-and-execute grant (D-018; verified inherited `(I)(RX)` + explicit `(RX)`). Older binaries kept for A/B: `C:\dmultra\unused\dmultra-v0077.exe`, `C:\dmultra\unused\dmultra-v0078.exe`. |
-| Version strings | `Cargo.toml` 0.28.2 = `EXT_VERSION` (`env!("CARGO_PKG_VERSION")`) = generated and on-disk extension manifest 0.28.2. `VERSION` 0.080 is the release counter (title bar, About, tags) and is deliberately independent of the package version - see D-014. |
+| Release binaries | `C:\dmultra\dmultra.exe` 15,728,128 B (SHA256 `F4B69FD8...`) and `C:\dmultra\dmultra-nmh.exe` 506,880 B (SHA256 `D766DEFD...`), built 2026-12-02 from `VERSION` 0.084. The title bar reads "DM Ultra v0.084". File/ProductVersion 0.28.3.0 (package version, D-014). Both files carry the `ALL APPLICATION PACKAGES` read-and-execute grant (D-018; verified inherited `(I)(RX)` + explicit `(RX)`). Older binaries kept for A/B: `C:\dmultra\unused\dmultra-v0077.exe`, `C:\dmultra\unused\dmultra-v0078.exe`. |
+| Version strings | `Cargo.toml` 0.28.3 = `EXT_VERSION` (`env!("CARGO_PKG_VERSION")`) = generated and on-disk extension manifest 0.28.3. `VERSION` 0.084 is the release counter (title bar, About, tags) and is deliberately independent of the package version - see D-014. |
 | Git | On `master`, reached with `git checkout --ignore-other-worktrees master`: the branch was locked to the stale `C:/dmultra/unused` worktree, which is why HEAD was detached. v0.080 release commit (this checkpoint), tag `v0.080`; earlier tags `v0.074` (`385cc3a`), `v0.075`, `v0.076`, `v0.077`, `v0.078`, `v0.079` (`6835203`). `unused/` and `reference/` are ignored (D-019); the eight `test-*.ps1` scripts are tracked. Remote `https://github.com/junkyinny2/dmultra.git`; other branch `tauri-gui` (abandoned non-egui GUI). |
 | Release zips | `C:\dmultra\unused\releases\dmultra-v0.074-20261119.zip` .. `dmultra-v0.078-20261124.zip` and `dmultra-v0.079-20261124.zip` - each the source tree plus both exes under a `dmultra-vX.YYY/` folder (v0.079 has 110 entries, including both rewritten GUI suites). Both v0.079 exes extracted from the zip match the deployed files byte-for-byte (SHA256 `1C27C8D4...` and `1E6B6AAE...`). |
-| Deployed browser integration | `C:\dmultra\browser-extension\` (`content.js` 15,325 B - the fixed version) plus `dmultra-chrome.zip/.crx` and `dmultra-firefox.xpi`, regenerated on 2026-11-19 by running `C:\dmultra\dmultra.exe browser`. That folder had been archived away by the folder cleanup; the extension has to be reloaded in the browser (chrome://extensions -> Reload) to pick up the new `content.js`. |
+| Deployed browser integration | `C:\dmultra\browser-extension\` (`content.js` 15,325 B; `background.js` 8,181 B with the v0.084 content-type sniffer; `manifest.json` 0.28.3) plus `dmultra-chrome.zip/.crx` and `dmultra-firefox.xpi`, regenerated on 2026-12-02 by running `C:\dmultra\dmultra.exe browser`. The Chrome-loaded copy at `C:\Users\Stewball\Downloads\browser-extension` was refreshed to the same 0.28.3 files by `sync_installed_extension_copies`; the browser still needs one `chrome://extensions` -> Reload to run the new service worker. |
 | Published | Pushed 2026-12-02: `origin/master` is at `77de30d` (11 commits, everything from v0.080 on) and the tags `v0.080`, `v0.081`, `v0.082`, `v0.083` are on GitHub. The earlier push (2026-11-24) had stopped at `v0.079`, so four tagged releases with zips were still local. Proof: `git --no-pager ls-remote --heads --tags origin` lists `refs/tags/v0.083` and `refs/heads/master` at `77de30d`. |
 
 ## 4. Architecture (25 modules, `src/`, line counts as of 2026-11-18)
@@ -74,7 +74,7 @@ no plugins, no BitTorrent, no eD2K, no accounts, no API service. Two binaries:
 | `state.rs` | 704 | `State`/`Settings`/`DownloadRec`/`ChunkRec`/`Webhook`/`Proxies`/`Quota`, `schema` + `migrate()`, atomic save via `state.json.tmp`, corrupt file -> `state.json.corrupt`, `derive_save_path`. |
 | `http.rs` | 511 | Hand-rolled HTTP/1.x client, digest (Basic/Bearer) auth, proxies. |
 | `manager.rs` | 437 | GUI-facing manager: `start/stop/set_connections/start_queue/reap`, `DownloadStats` (`ProgressSink`), `lock_ui()` (the ONLY safe GUI-side state lock). |
-| `overlay.rs` | 913 | Native topmost "Download this video" button over the browser video; verifies foreground window is a browser and the rect still matches; `STALE_AFTER` heartbeat. |
+| `overlay.rs` | 1073 | Native topmost labelled "Download this video" pill (glyph + text + chevron, quality menu) over the browser video; `poll_file()` parses only a changed `overlay.json`; verifies the foreground window is a browser and the rect still matches; `STALE_AFTER` heartbeat. |
 | `limiter.rs` | 180 | Global token-bucket speed limiter (KB/s * 0x400; fallback 10240 B/s) + MB-per-hour quota. |
 | `postdownload.rs` | 257 | After-download program (`%file%` `%folder%` `%filename%` `%url%`), antivirus hook, power actions with cancellable countdown, `DMULTRA_TEST_NO_POWER=1`. |
 | `queue.rs` | 234 | Named queues + scheduler (start/stop times, days of week, one-shot, on-finish action). |
@@ -103,6 +103,21 @@ needed -> the GUI reads the pending queue every frame (`browser::take_pending`) 
 `postdownload::on_complete` -> `hooks::notify` (log + webhooks) -> `State::save`.
 
 ## 5. Just finished (v0.074 + v0.075 - committed, tagged, zipped, deployed 2026-11-19)
+
+- v0.084 (2026-12-02): the video "Download this video" popup is visible and broad.
+  The overlay was a 26x26 arrow icon (present but unnoticeable) and only URLs ending
+  in a media extension raised it, so MSE/`blob:` videos (YouTube, many DASH/HLS
+  players) never got the panel; the GUI also re-parsed `overlay.json` every frame
+  (the `OVERLAY ignored update` flood). `overlay.rs` now paints a labelled 190x32 pill
+  (download glyph + "Download this video" + chevron) with a 320-wide quality menu as a
+  separate topmost `WS_EX_LAYERED | WS_EX_NOACTIVATE` window; `overlay::poll_file()`
+  parses only a changed heartbeat and hides on `videoOverlayHide`/stale;
+  `background.js` adds `webRequest.onResponseStarted` content-type sniffing (manifests
+  > whole files > segments, `.ts`/`.m4s` ignored). Extension 10/10, Rust 35/35,
+  check 0 errors/80 warnings, both exes deployed, extension regenerated to 0.28.3 and
+  the Chrome-loaded copy refreshed. **Live probe: the real `DMUVideoOverlay` window was
+  visible over the video** (190x32 at its top-right). Chrome still needs one Reload.
+  D-031.
 
 - v0.083 (2026-12-02): Chrome link clicks did nothing while the clipboard path
   worked. The host and the GUI were proven fine (one injected native-messaging frame
@@ -154,8 +169,11 @@ needed -> the GUI reads the pending queue every frame (`browser::take_pending`) 
 
 ## 6. Open work (details and priority in `TASKS.md`)
 
-1. The browser extension has to be reloaded (chrome://extensions -> Reload) before the
-   v0.075 `content.js` is the one actually running in the browser.
+1. The browser extension has to be reloaded (chrome://extensions -> Reload) so the
+   v0.084 `background.js` (content-type sniffing) and 0.28.3 manifest are the ones
+   running; the sync already rewrote the Chrome-loaded copy at
+   `Downloads\browser-extension`. Then the labelled "Download this video" pill should
+   appear over a playing video.
 2. Docs drift: `README.md` still advertises RSS (there is no RSS code in `src/`) and
    `PARITY_PLAN.md` checkboxes lag far behind `PROGRESS.md`.
 3. 80 compiler warnings are the standing baseline.

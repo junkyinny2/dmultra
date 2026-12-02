@@ -1,5 +1,57 @@
 # DM Ultra — Progress log
 
+## v0.084 (released 2026-12-02)
+- Report: the "Download this video" popup is no longer visible over videos, and it
+  never fully worked when it was. The Ghidra material in
+  `reference/idm-ghidra-decompile` was checked first: it is IDM's *download engine*
+  (chunk lists `d-chlist`, header builder/parser, temp-file handling) and contains
+  nothing about the browser/video popup, so the panel was built from IDM's known
+  behaviour rather than from that decompile.
+- Cause 1 (visibility): the overlay was a borderless 26x26 arrow icon at the
+  video's top-right - technically present, but effectively invisible and only
+  reachable after a seconds-long publication. Cause 2 (detection): the extension
+  only recognised URLs whose path ended in a media extension, so MSE/`blob:` sources
+  (YouTube, many DASH/HLS players) never populated `detectedVideos` and therefore
+  never raised the panel. Cause 3 (spam): the GUI re-parsed `overlay.json` every
+  frame while the file was < 6 s old and passed the empty `videoOverlayHide` payload
+  into `update_overlay`, producing the `OVERLAY ignored update: url_empty=true`
+  flood seen in `logs\dmultra.log` and keeping a ghost button for up to ~12 s.
+- Fix (`src/overlay.rs`): the button is now a labelled 190x32 pill - a download
+  glyph, the words "Download this video" in the stock GUI font, and a dropdown
+  chevron - and the quality menu below it is 320 wide with 26 px rows. It is still a
+  separate topmost Win32 window (`WS_EX_LAYERED | WS_EX_NOACTIVATE`), so clicking it
+  does not steal focus from the video (D-002/D-012 unchanged).
+- Fix (heartbeat): new `overlay::poll_file()` is the only GUI entry point. It stats
+  `pending\overlay.json`, ignores a file older than `STALE_AFTER` (6 s), parses only
+  a **changed** mtime (`LAST_HEARTBEAT`), treats `videoOverlayHide` as an immediate
+  hide, and re-arms the 6 s `last_feed` on an unchanged-but-fresh beat. `gui.rs` now
+  just calls `poll_file()` (skipped while the main window is dragging). The old
+  inline parser was deleted.
+- Fix (`browser-extension/background.js`): `webRequest.onResponseStarted` with
+  `['responseHeaders']` sniffs the response `Content-Type` and maps
+  `video/*`, `application/vnd.apple.mpegurl`, `application/dash+xml` to a format;
+  a manifest (m3u8/mpd) outranks a whole file, which outranks segments, and
+  individual `.ts`/`.m4s` segments are never offered. The URL is sent to the content
+  script as `videoUrlFound`, which already feeds `addVideo`; so a playing `<video>`
+  with a `blob:` source now raises the panel. Capture still comes from the media
+  extension in `onBeforeRequest` when the URL has one.
+- Tests: new `background.test.js` case fires the response listener with
+  `Content-Type: video/mp4` and asserts a `videoUrlFound` message, then asserts a
+  `video/mp2t` segment is ignored. Extension suite **10/10** (was 9). Rust
+  `build.ps1 test` **35/35**, `build.ps1 check` 0 errors / 80 warnings.
+- Proven live on the deployed v0.084 (`unused\probe-overlay.ps1` pattern, run from
+  `C:\tmp\probe_overlay.ps1`): a fake heartbeat with a rect inside the foreground
+  Chrome window created the real `DMUVideoOverlay` window, **visible**, at
+  `(1098,185)-(1288,217)` (190x32 = the video's top-right); the log shows one
+  `OVERLAY show candidate` and one `OVERLAY hidden` and none of the old spam.
+- Version: `VERSION` 0.084, `Cargo.toml` 0.28.3 (FileVersion 0.28.3.0 and
+  `EXT_VERSION` = 0.28.3, so the generated manifest is 0.28.3). Both exes rebuilt and
+  deployed to `C:\dmultra` (SHA256 `F4B69FD8...` / `D766DEFD...`), AppContainer
+  `(RX)` grants verified, `dmultra browser` regenerated
+  `C:\dmultra\browser-extension` and refreshed the Chrome-loaded copy at
+  `Downloads\browser-extension` (background.js 8181 B, manifest 0.28.3). Chrome still
+  needs one `chrome://extensions` -> Reload to run the new script.
+
 ## v0.083 (released 2026-12-02)
 - Bug: "clicking links in Chrome does nothing, but copying the link to the
   clipboard works." The clipboard path only proves the GUI; the browser path goes

@@ -111,3 +111,53 @@ test('only the active video frame can hide the overlay', () => {
     'videoOverlayHide',
   ]);
 });
+
+test('detects extensionless media from the response content-type and skips segments', () => {
+  let responseListener;
+  const pageMessages = [];
+  const chrome = {
+    runtime: {
+      lastError: null,
+      onMessage: { addListener() {} },
+      onInstalled: { addListener() {} },
+      sendNativeMessage(_host, _message, callback) { callback(); },
+    },
+    contextMenus: {
+      onClicked: { addListener() {} },
+      removeAll(callback) { callback(); },
+      create(_menu, callback) { callback(); },
+    },
+    tabs: {
+      sendMessage(_tabId, message) { pageMessages.push(message); },
+      onRemoved: { addListener() {} },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener() {} },
+      onResponseStarted: {
+        addListener(listener) { responseListener = listener; },
+      },
+    },
+  };
+
+  vm.runInNewContext(source, { chrome, console, Map, Set });
+  assert.equal(typeof responseListener, 'function', 'response sniffer is registered');
+
+  // YouTube/DASH: the URL has no media extension, only the content type says video.
+  responseListener({
+    tabId: 7,
+    url: 'https://rr1.googlevideo.com/videoplayback?itag=137',
+    responseHeaders: [{ name: 'Content-Type', value: 'video/mp4; charset=utf-8' }],
+  });
+  assert.equal(pageMessages.length, 1);
+  assert.equal(pageMessages[0].action, 'videoUrlFound');
+  assert.equal(pageMessages[0].url, 'https://rr1.googlevideo.com/videoplayback?itag=137');
+  assert.equal(pageMessages[0].format, 'mp4');
+
+  // A single HLS segment must not be offered as the video.
+  responseListener({
+    tabId: 8,
+    url: 'https://cdn.test/stream/seg-0042.ts',
+    responseHeaders: [{ name: 'content-type', value: 'video/mp2t' }],
+  });
+  assert.equal(pageMessages.length, 1);
+});

@@ -94,6 +94,12 @@ Additional invariants:
   process (`BROWSER_EXES`) and still contains the reported video rect
   before showing. Do not relax that check; it is what stops the button
   flashing at stale coordinates.
+- The panel is a **labelled Win32 pill** (download glyph + "Download this
+  video" + chevron), not a DOM element and not a bare icon. Detection covers
+  URL-extension media (`content.js` / `onBeforeRequest`) **and** the response
+  `Content-Type` (`background.js` / `onResponseStarted`), so MSE/`blob:` videos
+  raise it. Do not remove the content-type listener or shrink the panel back to
+  an icon (D-031).
 
 ## Other standing rules
 

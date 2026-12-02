@@ -91,6 +91,75 @@ chrome.webRequest.onBeforeRequest.addListener(
   { urls: ['<all_urls>'] },
   []
 );
+// ---------------------------------------------------------------------------
+// Response content-type sniffing: many players (YouTube, MSE/`blob:` sources,
+// DASH/HLS players) never expose a media file name in the URL, so a URL-extension
+// match alone misses them. Reading the response `Content-Type` catches the real
+// media request and hands its URL to the content script, which then shows the
+// floating "Download this video" panel over the playing <video>.
+// ---------------------------------------------------------------------------
+function contentTypeOf(headers) {
+  if (!Array.isArray(headers)) return '';
+  for (const header of headers) {
+    if (header && String(header.name).toLowerCase() === 'content-type') {
+      return String(header.value || '');
+    }
+  }
+  return '';
+}
+function formatFromContentType(value) {
+  const type = String(value || '').split(';')[0].trim().toLowerCase();
+  switch (type) {
+    case 'video/mp4': return 'mp4';
+    case 'video/webm': return 'webm';
+    case 'video/x-matroska': return 'mkv';
+    case 'video/quicktime': return 'mov';
+    case 'video/x-msvideo': return 'avi';
+    case 'video/ogg':
+    case 'application/ogg': return 'ogv';
+    case 'application/vnd.apple.mpegurl':
+    case 'application/x-mpegurl':
+    case 'audio/mpegurl':
+    case 'audio/x-mpegurl': return 'm3u8';
+    case 'application/dash+xml': return 'mpd';
+    case 'video/mp2t': return 'ts';
+    default: return '';
+  }
+}
+// A manifest is worth more than a whole file, which is worth more than an
+// individual segment. Segments (HLS `.ts`, DASH `.m4s`) are never offered.
+function sniffPriority(format) {
+  if (format === 'm3u8') return 5;
+  if (format === 'mpd') return 4;
+  if (format === 'mp4' || format === 'webm' || format === 'mkv' || format === 'mov') return 3;
+  if (format === 'ts' || format === 'm4s') return 0;
+  return 2;
+}
+if (chrome.webRequest.onResponseStarted &&
+    chrome.webRequest.onResponseStarted.addListener) {
+  chrome.webRequest.onResponseStarted.addListener(
+    (details) => {
+      if (details.tabId < 0) return;
+      const url = details.url || '';
+      if (!/^https?:/i.test(url)) return;
+      const format = formatFromContentType(contentTypeOf(details.responseHeaders));
+      if (!format) return;
+      const prio = sniffPriority(format);
+      if (prio <= 0) return;
+      const existing = tabVideos.get(details.tabId);
+      if (!existing || prio > existing.priority) {
+        tabVideos.set(details.tabId, { url, format, priority: prio });
+        chrome.tabs.sendMessage(details.tabId, {
+          action: 'videoUrlFound',
+          url: url,
+          format: format,
+        }, () => { void chrome.runtime.lastError; });
+      }
+    },
+    { urls: ['<all_urls>'] },
+    ['responseHeaders']
+  );
+}
 // Clean up on tab close.
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabVideos.delete(tabId);

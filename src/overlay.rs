@@ -90,13 +90,15 @@ impl Default for OverlayState {
     }
 }
 
-/// IDM-style compact button: 26x26 icon + tiny dropdown arrow.
-/// Menu remains wider (220px) to show quality labels.
-const BTN_W: i32 = 26;
-const BTN_H: i32 = 26;
-const MENU_W: i32 = 260;
-const MENU_HEADER_H: i32 = 22;
-const MENU_ITEM_H: i32 = 24;
+/// IDM-style "Download this video" panel. The button is a labelled pill -
+/// download glyph, the words "Download this video" and a dropdown chevron -
+/// so the option is unmistakably visible over the video. The expanded menu
+/// stays wider so the quality labels fit.
+const BTN_W: i32 = 190;
+const BTN_H: i32 = 32;
+const MENU_W: i32 = 320;
+const MENU_HEADER_H: i32 = 24;
+const MENU_ITEM_H: i32 = 26;
 
 /// A video smaller than this is not "playing in a browser window" - it is
 /// usually a thumbnail, an ad slot or a bad coordinate report.
@@ -203,6 +205,7 @@ extern "system" {
     fn SelectObject(hdc: isize, hgdiobj: isize) -> isize;
     fn Rectangle(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     fn SetDCPenColor(hdc: isize, color: u32) -> u32;
+    fn GetStockObject(fn_object: i32) -> isize;
 }
 
 #[link(name = "kernel32")]
@@ -326,10 +329,17 @@ const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+/// Stock GDI object index for the default GUI font (wingdi.h).
+const DEFAULT_GUI_FONT: i32 = 17;
 
 static OVERLAY_STATE: std::sync::OnceLock<Arc<OverlayState>> = std::sync::OnceLock::new();
 static HOVERED: AtomicBool = AtomicBool::new(false);
 static HOVERED_MENU_ITEM: AtomicI32 = AtomicI32::new(-1);
+/// Last heartbeat modification time we parsed (nanoseconds since the epoch).
+/// The GUI acts only on a changed `overlay.json` (D-012); re-parsing an
+/// unchanged file every frame used to spam `OVERLAY ignored update` and
+/// re-drive the window needlessly.
+static LAST_HEARTBEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn state() -> &'static Arc<OverlayState> {
     OVERLAY_STATE.get_or_init(|| Arc::new(OverlayState::default()))
@@ -498,6 +508,80 @@ pub fn tick() {
     }
 }
 
+fn heartbeat_nanos(mtime: std::time::SystemTime) -> u64 {
+    mtime
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// Poll `pending/overlay.json`, the heartbeat the native-messaging host writes
+/// while a browser reports a playing video. Call once per GUI frame (the caller
+/// skips it while the main window is being dragged).
+///
+/// Only a **changed** heartbeat is parsed (D-012); a heartbeat that went stale
+/// hides the button. This replaces the old per-frame parse, which re-applied the
+/// same payload every frame (log spam and needless window work).
+pub fn poll_file() {
+    let path = crate::state::state_dir().join("pending").join("overlay.json");
+    let now = std::time::SystemTime::now();
+    let fresh = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .filter(|m| now.duration_since(*m).map(|d| d <= STALE_AFTER).unwrap_or(false));
+    match fresh {
+        Some(mtime) => {
+            let stamp = heartbeat_nanos(mtime);
+            let changed = LAST_HEARTBEAT.swap(stamp, Ordering::Relaxed) != stamp;
+            if changed {
+                if let Some(v) = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
+                {
+                    let action = v.get("action").and_then(|s| s.as_str()).unwrap_or("");
+                    if action == "videoOverlayHide" {
+                        hide_overlay();
+                    } else {
+                        let url = v.get("url").and_then(|s| s.as_str()).unwrap_or("");
+                        let referer = v.get("referer").and_then(|s| s.as_str()).unwrap_or("");
+                        let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("");
+                        let format = v.get("format").and_then(|s| s.as_str()).unwrap_or("");
+                        let x = v.get("x").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let y = v.get("y").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let w = v.get("w").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let h = v.get("h").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let mut qualities = Vec::new();
+                        if let Some(qs) = v.get("qualities").and_then(|q| q.as_array()) {
+                            for q in qs {
+                                let label = q.get("label").and_then(|s| s.as_str()).unwrap_or("");
+                                let u = q.get("url").and_then(|s| s.as_str()).unwrap_or("");
+                                if !u.is_empty() {
+                                    qualities.push((label.to_string(), u.to_string()));
+                                }
+                            }
+                        }
+                        update_overlay(url, referer, title, format, qualities, x, y, w, h);
+                    }
+                }
+            } else {
+                // Heartbeat unchanged but still fresh: keep the button alive
+                // without repainting (the payload is identical to the last one).
+                let st = state();
+                *st.last_feed.lock().unwrap() = Some(Instant::now());
+            }
+        }
+        None => {
+            // Missing or older than STALE_AFTER: the video stopped playing,
+            // the browser was closed, or the tab lost the heartbeat.
+            let st = state();
+            if st.visible.load(Ordering::Relaxed) || st.shown.load(Ordering::Relaxed) {
+                hide_overlay();
+            }
+        }
+    }
+    tick();
+}
+
 fn feed_is_fresh(st: &OverlayState) -> bool {
     st.last_feed
         .lock()
@@ -629,9 +713,9 @@ fn reposition_window(hwnd: isize, force: bool) {
     let vw = st.w.load(Ordering::Relaxed);
     let vh = st.h.load(Ordering::Relaxed);
 
-    // Position the button at the top-right of the video, inset by 6px.
-    let mut bx = vx + vw - BTN_W - 6;
-    let mut by = vy + 6;
+    // Position the panel at the top-right of the video, inset by 12px.
+    let mut bx = vx + vw - BTN_W - 12;
+    let mut by = vy + 12;
 
     let menu_open = st.menu_open.load(Ordering::Relaxed);
     let height = if menu_open {
@@ -810,13 +894,6 @@ fn paint_window(hwnd: isize, st: &OverlayState) {
         FillRect(hdc, &btn_rc, brush);
         DeleteObject(brush);
 
-        // Draw IDM-style download icon: a small downward arrow with a line under it.
-        // Centered in the 26x26 button area.
-        let cx = btn_left + BTN_W / 2;
-        let cy = BTN_H / 2;
-        let arrow_color = COLOR_BTN_TEXT;
-
-        // Create a pen for the arrow.
         #[link(name = "gdi32")]
         extern "system" {
             fn CreatePen(fn_pen_style: i32, n_width: i32, cr_color: u32) -> isize;
@@ -824,26 +901,42 @@ fn paint_window(hwnd: isize, st: &OverlayState) {
             fn LineTo(hdc: isize, x: i32, y: i32) -> i32;
         }
         const PS_SOLID: i32 = 0;
+        let arrow_color = COLOR_BTN_TEXT;
+        let cy = BTN_H / 2;
 
+        // Download glyph (a down arrow over a floor line) on the left.
+        let icon_cx = btn_left + 16;
         let pen = CreatePen(PS_SOLID, 2, arrow_color);
         let old_pen = SelectObject(hdc, pen);
+        MoveToEx(hdc, icon_cx, cy - 7, std::ptr::null_mut());
+        LineTo(hdc, icon_cx, cy + 2);
+        MoveToEx(hdc, icon_cx, cy + 2, std::ptr::null_mut());
+        LineTo(hdc, icon_cx - 4, cy - 2);
+        MoveToEx(hdc, icon_cx, cy + 2, std::ptr::null_mut());
+        LineTo(hdc, icon_cx + 4, cy - 2);
+        MoveToEx(hdc, icon_cx - 6, cy + 6, std::ptr::null_mut());
+        LineTo(hdc, icon_cx + 6, cy + 6);
 
-        // Draw downward arrow: stem + arrowhead
-        // Stem: from (cx, cy-4) to (cx, cy+2)
-        MoveToEx(hdc, cx, cy - 4, std::ptr::null_mut());
-        LineTo(hdc, cx, cy + 2);
-        // Arrowhead left: (cx, cy+2) to (cx-4, cy-1)
-        MoveToEx(hdc, cx, cy + 2, std::ptr::null_mut());
-        LineTo(hdc, cx - 4, cy - 1);
-        // Arrowhead right: (cx, cy+2) to (cx+4, cy-1)
-        MoveToEx(hdc, cx, cy + 2, std::ptr::null_mut());
-        LineTo(hdc, cx + 4, cy - 1);
-        // Small line under arrow (the "download to" line)
-        MoveToEx(hdc, cx - 5, cy + 5, std::ptr::null_mut());
-        LineTo(hdc, cx + 5, cy + 5);
-
+        // Dropdown chevron on the right edge.
+        let chev = btn_right - 14;
+        MoveToEx(hdc, chev, cy - 2, std::ptr::null_mut());
+        LineTo(hdc, chev + 4, cy + 3);
+        MoveToEx(hdc, chev + 4, cy + 3, std::ptr::null_mut());
+        LineTo(hdc, chev + 8, cy - 2);
         SelectObject(hdc, old_pen);
         DeleteObject(pen);
+
+        // Label text in the stock GUI font, vertically centred.
+        let label = if menu_open { "Download" } else { "Download this video" };
+        let label_text: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let old_font = if font != 0 { SelectObject(hdc, font) } else { 0 };
+        SetBkMode(hdc, TRANSPARENT_BK);
+        SetTextColor(hdc, COLOR_BTN_TEXT);
+        TextOutW(hdc, btn_left + 28, cy - 8, label_text.as_ptr(), (label_text.len() - 1) as i32);
+        if old_font != 0 {
+            SelectObject(hdc, old_font);
+        }
 
         // Draw dropdown menu if open.
         if menu_open {
@@ -937,7 +1030,7 @@ fn spawn_overlay_thread() {
             // Create initially hidden.
             let st = state();
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                 class_name.as_ptr(),
                 window_name.as_ptr(),
                 WS_POPUP,
