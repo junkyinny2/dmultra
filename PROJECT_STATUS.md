@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-02 15:20 - v0.084: the "Download this video" popup is a labelled 190x32 Win32 pill again (not a 26x26 icon) and detection now sniffs the response Content-Type so MSE/blob/YouTube videos raise it; `overlay::poll_file` parses only a changed heartbeat (the per-frame spam is gone). Live probe: the real `DMUVideoOverlay` was visible over the video. ext 10/10, rust 35/35, deployed v0.084 + extension 0.28.3 [git master, VERSION 0.084]
+Last checkpoint: 2026-12-02 15:28 - v0.084: labelled Download this video panel visible over videos; extension content-type sniffing (MSE/blob/YouTube); overlay poll_file parses changed heartbeat only; ext 10/10 rust 35/35; deployed, tagged, zipped [git 31fdd4a master, dirty=0, VERSION 0.084]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -260,6 +260,7 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-02 15:28 | git 31fdd4a master dirty=0 | v0.084: labelled Download this video panel visible over videos; extension content-type sniffing (MSE/blob/YouTube); overlay poll_file parses changed heartbeat only; ext 10/10 rust 35/35; deployed, tagged, zipped
 - 2026-12-02 13:28 | git 77de30d master dirty=7 | published v0.080-v0.083 (origin/master 77de30d, tags pushed); drag harness + checkpoint.ps1 detect any dmultra* GUI copy after a leftover dmultra-v082-ab.exe stole the handoff (7.26/D-030); suite 35/35 + 9/9 + drag 0.2 ms, exit 0
 - 2026-12-02 12:36 | git ffba249 master dirty=0 | v0.083 released: Chrome was running a stale extension copy from Downloads; sync_installed_extension_copies refreshes installed copies at startup/install; nmh chain + ext-sync probes green
 - 2026-12-02 11:56 | git c54bc9a master dirty=0 | v0.082 released: popout positions validated against attached displays (Add URL / File Info opened off-screen); guard logs once; probe 6/6 + click probe + 13/13, suites green
