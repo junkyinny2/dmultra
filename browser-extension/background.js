@@ -50,8 +50,16 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
     return;
   }
-  if (msg && typeof msg.url === 'string' && msg.url) send(msg);
-  if (msg && Array.isArray(msg.urls) && msg.urls.length > 0) {
+  // Only forward to native host if this is a download request, NOT an
+  // overlay/control message. Overlay messages have 'action' set.
+  const isOverlayAction = msg && msg.action && (
+    msg.action === 'videoOverlay' ||
+    msg.action === 'videoOverlayHide' ||
+    msg.action === 'parseManifest' ||
+    msg.action === 'manifestParsed'
+  );
+  if (!isOverlayAction && msg && typeof msg.url === 'string' && msg.url) send(msg);
+  if (!isOverlayAction && msg && Array.isArray(msg.urls) && msg.urls.length > 0) {
     send({ urls: msg.urls, referer: msg.referer || '' });
   }
 });
