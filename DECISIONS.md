@@ -357,6 +357,20 @@ Consequence: do not replace the panel with a browser-action page or DOM element,
 do not promise per-representation DASH URLs until `dash.rs` actually selects a
 representation.
 
+### D-033 Manifests are parsed by the service worker, not the content script - locked (2026-12-02)
+v0.085 fetched HLS/DASH playlists from the content script, so the page's CORS
+policy blocked most CDN manifests and the quality list collapsed to the single
+manifest row - on streaming sites that was the autoplaying preview clip, which is
+exactly what the user reported ("only downloading the preview before the show").
+The fetch now lives in the background service worker, which holds `<all_urls>`
+host permissions and reads cross-origin playlists; cookies are tried first, then a
+cookieless request, and the content script keeps a same-origin fallback when the
+worker reports failure. The panel lists up to 12 rows, sorted best-resolution-first
+with audio tracks last.
+Consequence: do not move manifest parsing back into the page context, and do not
+re-fetch a playlist that `requestManifest`/`manifestParsing` already handles (the
+dedupe is what keeps detection loops from ping-ponging between worker and page).
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

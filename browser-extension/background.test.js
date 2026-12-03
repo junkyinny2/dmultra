@@ -6,6 +6,80 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8');
 
+test('parses an HLS master playlist in the service worker and replies with variant rows', async () => {
+  const messageListeners = [];
+  const pageMessages = [];
+  const fetchCalls = [];
+  const manifestText = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,NAME="English",LANGUAGE="en",URI="audio/en.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"',
+    'v1080/index.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720',
+    'v720/index.m3u8',
+  ].join('\n');
+  const chrome = {
+    runtime: {
+      lastError: null,
+      onMessage: {
+        addListener(listener) {
+          messageListeners.push(listener);
+        },
+      },
+      onInstalled: { addListener() {} },
+      sendNativeMessage(_host, _message, callback) { callback(); },
+    },
+    contextMenus: {
+      onClicked: { addListener() {} },
+      removeAll(callback) { callback(); },
+      create(_menu, callback) { callback(); },
+    },
+    tabs: {
+      sendMessage(_tabId, message) { pageMessages.push(message); },
+      onRemoved: { addListener() {} },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener() {} },
+      onResponseStarted: { addListener() {} },
+    },
+  };
+
+  vm.runInNewContext(source, {
+    chrome,
+    console,
+    Map,
+    Set,
+    URL,
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, credentials: init && init.credentials });
+      return { text: async () => manifestText };
+    },
+  });
+
+  assert.equal(messageListeners.length >= 2, true, 'manifest listener is registered');
+  for (const listener of messageListeners) {
+    listener(
+      { action: 'parseManifest', url: 'https://cdn.test/master.m3u8' },
+      { tab: { id: 3 } }
+    );
+  }
+  for (let i = 0; i < 5; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  const reply = pageMessages.find((m) => m.action === 'manifestParsed');
+  assert.ok(reply, 'the parsed rows are sent back to the tab');
+  assert.equal(reply.ok, true);
+  assert.equal(reply.url, 'https://cdn.test/master.m3u8');
+  assert.equal(reply.rows.length, 3, 'two video variants plus one audio track');
+  assert.equal(reply.rows[0].url, 'https://cdn.test/v1080/index.m3u8');
+  assert.equal(reply.rows[0].height, 1080);
+  assert.match(reply.rows[0].detail, /5\.0 Mbps/);
+  assert.equal(reply.rows[2].kind, 'audio');
+  assert.equal(reply.rows[2].url, 'https://cdn.test/audio/en.m3u8');
+  assert.equal(fetchCalls[0].credentials, 'include', 'cookies are offered first');
+});
+
 test('recreates context menus cleanly on every extension install or update', () => {
   const listeners = {};
   const menus = new Map();

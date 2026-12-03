@@ -230,6 +230,228 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
   }
 });
+
+// ---------------------------------------------------------------------------
+// Manifest parsing (HLS / DASH) in the service worker. The background has
+// <all_urls> host permissions, so its fetch reads cross-origin playlists that
+// the page's CORS policy blocks for the content script - which is why the
+// quality list used to collapse to the single manifest row (often just the
+// preview clip that autoplayed). This mirrors Video DownloadHelper, which
+// parses playlists in its background worker for the same reason.
+// ---------------------------------------------------------------------------
+const manifestParsing = new Set();
+
+function parseAttributeList(text) {
+  const attrs = {};
+  const re = /([A-Za-z0-9-]+)=("[^"]*"|[^,]*)/g;
+  let match;
+  while ((match = re.exec(String(text || '')))) {
+    attrs[match[1].toUpperCase()] = match[2].replace(/^"|"$/g, '').trim();
+  }
+  return attrs;
+}
+
+function manifestHumanBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (n >= 1024 * 1024) return `${Math.round(n / (1024 * 1024))} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${Math.round(n)} B`;
+}
+
+function manifestHumanRate(bitsPerSecond) {
+  const n = Number(bitsPerSecond);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} Mbps`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} kbps`;
+  return `${Math.round(n)} bps`;
+}
+
+function manifestDuration(seconds) {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const total = Math.round(n);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (v) => String(v).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function manifestRowsFromHLS(text, baseUrl) {
+  const lines = text.split(/\r?\n/);
+  const variants = [];
+  const audio = [];
+  let duration = 0;
+  let container = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.startsWith('#EXT-X-STREAM-INF')) {
+      const attrs = parseAttributeList(line.slice(line.indexOf(':') + 1));
+      let j = i + 1;
+      while (j < lines.length && (!lines[j].trim() || lines[j].trim().startsWith('#'))) j++;
+      const next = lines[j] && lines[j].trim();
+      if (next && !next.startsWith('#')) {
+        const res = /(\d{2,5})\s*x\s*(\d{2,5})/.exec(attrs.RESOLUTION || '');
+        variants.push({
+          url: new URL(next, baseUrl).href,
+          width: res ? parseInt(res[1], 10) : 0,
+          height: res ? parseInt(res[2], 10) : 0,
+          bandwidth: parseInt(attrs.BANDWIDTH, 10) || 0,
+        });
+      }
+    } else if (line.startsWith('#EXT-X-MEDIA')) {
+      const attrs = parseAttributeList(line.slice(line.indexOf(':') + 1));
+      if (String(attrs.TYPE || '').toUpperCase() === 'AUDIO' && attrs.URI) {
+        audio.push({
+          url: new URL(attrs.URI, baseUrl).href,
+          name: attrs.NAME || attrs.LANGUAGE || 'Audio',
+        });
+      }
+    } else if (line.startsWith('#EXT-X-MAP')) {
+      container = 'mp4';
+    } else if (line.startsWith('#EXTINF')) {
+      const n = parseFloat(line.slice(8));
+      if (Number.isFinite(n)) duration += n;
+    }
+  }
+  const rows = [];
+  for (const v of variants) {
+    const estimated = v.bandwidth && duration ? Math.round((v.bandwidth * duration) / 8) : 0;
+    const quality = v.height
+      ? `${v.width}x${v.height}`
+      : (v.bandwidth ? `${Math.round(v.bandwidth / 1000)} kbps` : 'auto');
+    rows.push({
+      url: v.url,
+      format: 'm3u8',
+      quality,
+      detail: ['HLS', manifestHumanRate(v.bandwidth), manifestHumanBytes(estimated)]
+        .filter(Boolean)
+        .join(' · '),
+      kind: 'video',
+      height: v.height,
+      bandwidth: v.bandwidth,
+      size: estimated,
+      container,
+    });
+  }
+  if (variants.length === 0 && duration > 0) {
+    // A media playlist (no variants) is itself the download.
+    rows.push({
+      url: baseUrl,
+      format: 'm3u8',
+      quality: '',
+      detail: ['HLS', manifestDuration(duration)].filter(Boolean).join(' · '),
+      kind: 'video',
+      height: 0,
+      bandwidth: 0,
+      size: 0,
+      container,
+    });
+  }
+  for (const a of audio) {
+    rows.push({
+      url: a.url,
+      format: 'm3u8',
+      quality: a.name,
+      detail: 'Audio',
+      kind: 'audio',
+      height: 0,
+      bandwidth: 0,
+      size: 0,
+      container,
+    });
+  }
+  return rows;
+}
+
+function manifestRowsFromDASH(text, baseUrl) {
+  let bestWidth = 0;
+  let bestHeight = 0;
+  let bestBandwidth = 0;
+  let duration = 0;
+  const re = /<Representation\b([^>]*)>/gi;
+  let match;
+  while ((match = re.exec(text))) {
+    const attrs = parseAttributeList(match[1]);
+    const w = parseInt(attrs.WIDTH, 10) || 0;
+    const h = parseInt(attrs.HEIGHT, 10) || 0;
+    const bw = parseInt(attrs.BANDWIDTH, 10) || 0;
+    if (h > bestHeight) {
+      bestHeight = h;
+      bestWidth = w;
+    }
+    if (bw > bestBandwidth) bestBandwidth = bw;
+  }
+  const dur = /mediaPresentationDuration="([^"]+)"/i.exec(text);
+  if (dur) {
+    const p = /P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?/i.exec(dur[1]);
+    if (p) {
+      duration = (parseInt(p[1] || '0', 10) * 86400)
+        + (parseInt(p[2] || '0', 10) * 3600)
+        + (parseInt(p[3] || '0', 10) * 60)
+        + parseFloat(p[4] || '0');
+    }
+  }
+  const estimated = bestBandwidth && duration ? Math.round((bestBandwidth * duration) / 8) : 0;
+  return [{
+    url: baseUrl,
+    format: 'mpd',
+    quality: bestHeight ? `${bestWidth}x${bestHeight}` : 'auto',
+    detail: ['DASH', duration ? manifestDuration(duration) : '', manifestHumanBytes(estimated)]
+      .filter(Boolean)
+      .join(' · '),
+    kind: 'video',
+    height: bestHeight,
+    bandwidth: bestBandwidth,
+    size: estimated,
+    container: 'mp4',
+  }];
+}
+
+async function parseManifest(url, tabId) {
+  if (manifestParsing.has(url)) return;
+  manifestParsing.add(url);
+  const reply = (ok, rows) => {
+    chrome.tabs.sendMessage(tabId, { action: 'manifestParsed', url, ok, rows: rows || [] }, () => {
+      void chrome.runtime.lastError;
+    });
+  };
+  try {
+    let text = '';
+    // Cookies first (many CDNs gate playlists); a CORS-with-credentials
+    // failure falls back to a cookieless request.
+    for (const credentials of ['include', 'omit']) {
+      try {
+        const resp = await fetch(url, { credentials });
+        text = await resp.text();
+        if (text) break;
+      } catch (e) { /* try the next mode */ }
+    }
+    if (!text) {
+      reply(false, []);
+      return;
+    }
+    if (text.includes('#EXTM3U')) {
+      reply(true, manifestRowsFromHLS(text, url));
+    } else if (text.includes('<Representation')) {
+      reply(true, manifestRowsFromDASH(text, url));
+    } else {
+      reply(false, []);
+    }
+  } catch (e) {
+    reply(false, []);
+  } finally {
+    manifestParsing.delete(url);
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.action === 'parseManifest' && msg.url && sender.tab && sender.tab.id >= 0) {
+    parseManifest(msg.url, sender.tab.id);
+  }
+});
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     if (chrome.runtime.lastError) {

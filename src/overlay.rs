@@ -146,11 +146,10 @@ const BTN_H: i32 = 32;
 const MENU_W: i32 = 420;
 const MENU_HEADER_H: i32 = 92;
 const MENU_ITEM_H: i32 = 40;
-/// How many detected streams the dropdown lists. IDM lists the whole set of
-/// detected qualities, so the cap is generous - the panel grows to fit them
-/// instead of clipping to a handful. Ten rows keep the panel inside a 768 px
-/// work area (32 + 92 + 10*40 = 524 px) even at 125 % scaling.
-const MAX_MENU_ITEMS: usize = 10;
+/// How many detected streams the dropdown lists. IDM/VDH list the whole set of
+/// detected qualities; twelve 40 px rows (32 + 92 + 480 = 604 px) still fit a
+/// 768 px work area and the panel clamps to the monitor anyway.
+const MAX_MENU_ITEMS: usize = 12;
 /// Preview thumbnail box inside the menu header (16:9 fitted).
 const POSTER_W: i32 = 120;
 const POSTER_H: i32 = 68;
@@ -635,6 +634,10 @@ pub fn update_overlay(update: OverlayUpdate) {
     };
     let poster_changed = match poster {
         Some(frame) => {
+            crate::logfile::log(
+                "OVERLAY",
+                &format!("preview frame decoded: {}x{}", frame.width, frame.height),
+            );
             let mut current = st.poster.lock().unwrap();
             *current = Some(Arc::new(frame));
             true
@@ -727,7 +730,9 @@ fn quality_extension(row: &QualityRow) -> String {
     }
 }
 
-/// Short quality tag used inside the file name ("1080p", "Audio").
+/// Short quality tag used inside the file name ("1080p", "Audio"). Only
+/// resolution-derived tags are emitted - labels like "MP4 - Original" or
+/// "2500 kbps" stay out of the file name.
 fn quality_short_label(row: &QualityRow) -> String {
     if row.height > 0 {
         return format!("{}p", row.height);
@@ -735,7 +740,7 @@ fn quality_short_label(row: &QualityRow) -> String {
     if row.kind == "audio" {
         return "Audio".into();
     }
-        let m = row
+    let m = row
         .label
         .split(|c: char| !(c.is_ascii_digit() || c == 'x' || c == 'X'))
         .find(|part| part.contains('x') || part.contains('X'));
@@ -748,7 +753,30 @@ fn quality_short_label(row: &QualityRow) -> String {
             }
         }
     }
-    sanitize_file_stem(&row.label)
+    // "720p" / "1080p60" style tags inside the label (IDM writes them).
+    let bytes = row.label.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let run = i - start;
+            if (3..=4).contains(&run)
+                && i < bytes.len()
+                && (bytes[i] == b'p' || bytes[i] == b'P')
+                && (i + 1 >= bytes.len() || !bytes[i + 1].is_ascii_digit())
+            {
+                if let Ok(height) = row.label[start..i].parse::<i32>() {
+                    return format!("{height}p");
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    String::new()
 }
 
 /// Minimal standard base64 decoder (the extension sends the preview frame as a
@@ -809,6 +837,44 @@ fn decode_poster(data_url: &str) -> Option<Poster> {
     Some(Poster { width, height, bgra })
 }
 
+/// File name for a queued stream: the page title as the stem (falling back to
+/// the URL's last segment, then "video"), the quality tag in parentheses when
+/// one exists, and the real container extension - "<title> (1080p).ts".
+fn suggested_filename(title: &str, row: &QualityRow) -> String {
+    let mut stem = sanitize_file_stem(title);
+    if stem.is_empty() {
+        stem = sanitize_file_stem(
+            row.url
+                .rsplit('/')
+                .next()
+                .unwrap_or("video")
+                .split('?')
+                .next()
+                .unwrap_or("video"),
+        );
+    }
+    if stem.is_empty() {
+        stem = "video".into();
+    }
+    let quality = quality_short_label(row);
+    let extension = quality_extension(row);
+    // A URL-derived stem often already ends in the extension ("clip.mp4");
+    // never append it twice.
+    let stem = if stem
+        .to_ascii_lowercase()
+        .ends_with(&format!(".{extension}"))
+    {
+        stem[..stem.len() - extension.len() - 1].to_string()
+    } else {
+        stem
+    };
+    if quality.is_empty() {
+        format!("{stem}.{extension}")
+    } else {
+        format!("{stem} ({quality}).{extension}")
+    }
+}
+
 fn queue_video_download(row: &QualityRow) {
     let label = if row.label.is_empty() {
         row.url.clone()
@@ -837,28 +903,7 @@ fn queue_video_download(row: &QualityRow) {
     let st = state();
     let referer = st.referer.lock().unwrap().clone();
     let title = st.title.lock().unwrap().clone();
-    let mut stem = sanitize_file_stem(&title);
-    if stem.is_empty() {
-        stem = sanitize_file_stem(
-            row.url
-                .rsplit('/')
-                .next()
-                .unwrap_or("video")
-                .split('?')
-                .next()
-                .unwrap_or("video"),
-        );
-    }
-    if stem.is_empty() {
-        stem = "video".into();
-    }
-    let quality = quality_short_label(row);
-    let extension = quality_extension(row);
-    let filename = if quality.is_empty() {
-        format!("{stem}.{extension}")
-    } else {
-        format!("{stem} ({quality}).{extension}")
-    };
+    let filename = suggested_filename(&title, row);
     // The GUI honours `filename` when it creates the download, so the saved
     // file is a video name, not "index.m3u8" or "master".
     let payload = serde_json::json!({
@@ -1156,6 +1201,12 @@ fn reposition_window(hwnd: isize, force: bool) {
         BTN_H
     };
     let width = if menu_open { MENU_W } else { BTN_W };
+    if menu_open {
+        // The dropdown paints the pill at the window's right edge, so keep the
+        // pill's right edge where it was and grow the panel leftward over the
+        // video - the button must not teleport sideways when it opens.
+        bx -= MENU_W - BTN_W;
+    }
 
     // Keep the button inside the work area of the monitor that holds the
     // video (multi-monitor safe; never clamp to a phantom (0, 0)).
@@ -1249,15 +1300,18 @@ unsafe extern "system" fn overlay_wndproc(
             let y = ((packed >> 16) as u16 as i16) as i32;
             let menu_open = st.menu_open.load(Ordering::Relaxed);
             if menu_open {
-                let btn_left = MENU_W - BTN_W;
-                if y < BTN_H && x >= btn_left {
+                // A click on the pill or the preview header closes the panel;
+                // clicks on the quality rows are handled on button-up.
+                if y < BTN_H + MENU_HEADER_H {
                     st.menu_open.store(false, Ordering::Relaxed);
                     HOVERED_MENU_ITEM.store(-1, Ordering::Relaxed);
                     reposition_window(hwnd, true);
                 }
             } else {
                 if x < BTN_W && y < BTN_H {
+                    let rows = st.qualities.lock().unwrap().len().min(MAX_MENU_ITEMS);
                     st.menu_open.store(true, Ordering::Relaxed);
+                    crate::logfile::log("OVERLAY", &format!("menu open: {rows} streams"));
                     reposition_window(hwnd, true);
                 }
             }
@@ -1744,4 +1798,145 @@ fn spawn_overlay_thread() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        base64_decode, quality_extension, quality_short_label, sanitize_file_stem,
+        suggested_filename, QualityRow,
+    };
+
+    fn row(
+        kind: &str,
+        height: i32,
+        label: &str,
+        format: &str,
+        container: &str,
+        url: &str,
+    ) -> QualityRow {
+        QualityRow {
+            label: label.to_string(),
+            detail: String::new(),
+            url: url.to_string(),
+            kind: kind.to_string(),
+            height,
+            format: format.to_string(),
+            container: container.to_string(),
+        }
+    }
+
+    #[test]
+    fn file_name_uses_title_height_and_container() {
+        let r = row(
+            "video",
+            1080,
+            "M3U8 - 1920x1080",
+            "m3u8",
+            "",
+            "https://cdn.test/v1080/index.m3u8",
+        );
+        assert_eq!(
+            suggested_filename("My Cat Video - YouTube", &r),
+            "My Cat Video - YouTube (1080p).ts"
+        );
+    }
+
+    #[test]
+    fn audio_and_fmp4_rows_get_their_own_names() {
+        let audio = row(
+            "audio",
+            0,
+            "M3U8 - English",
+            "m3u8",
+            "mp4",
+            "https://cdn.test/audio/en.m3u8",
+        );
+        assert_eq!(
+            suggested_filename("Live Stream", &audio),
+            "Live Stream (Audio).m4a"
+        );
+        let fmp4 = row(
+            "video",
+            720,
+            "M3U8 - 1280x720",
+            "m3u8",
+            "mp4",
+            "https://cdn.test/v720/index.m3u8",
+        );
+        assert_eq!(
+            suggested_filename("Live Stream", &fmp4),
+            "Live Stream (720p).mp4"
+        );
+    }
+
+    #[test]
+    fn file_name_falls_back_to_the_url_when_the_title_is_blank() {
+        let r = row(
+            "video",
+            0,
+            "MP4 - Original",
+            "mp4",
+            "mp4",
+            "https://cdn.test/clip.mp4",
+        );
+        assert_eq!(suggested_filename("   ", &r), "clip.mp4");
+    }
+
+    #[test]
+    fn illegal_title_characters_are_replaced() {
+        assert_eq!(
+            sanitize_file_stem("a<b>:c\"d/e\\f|g?h*i"),
+            "a b c d e f g h i"
+        );
+    }
+
+    #[test]
+    fn quality_tag_comes_from_height_or_label() {
+        assert_eq!(
+            quality_short_label(&row(
+                "video",
+                2160,
+                "M3U8 - 3840x2160",
+                "m3u8",
+                "",
+                "u"
+            )),
+            "2160p"
+        );
+        assert_eq!(
+            quality_short_label(&row("video", 0, "MP4 - 720p", "mp4", "mp4", "u")),
+            "720p"
+        );
+        assert_eq!(
+            quality_short_label(&row("video", 0, "MP4 - Original", "mp4", "mp4", "u")),
+            "",
+            "labels without a resolution stay out of the file name"
+        );
+        assert_eq!(
+            quality_short_label(&row("audio", 0, "M4A - Audio", "m4a", "", "u")),
+            "Audio"
+        );
+    }
+
+    #[test]
+    fn container_extension_prefers_the_real_container() {
+        assert_eq!(
+            quality_extension(&row("video", 0, "L", "m3u8", "mp4", "u")),
+            "mp4"
+        );
+        assert_eq!(quality_extension(&row("video", 0, "L", "m3u8", "", "u")), "ts");
+        assert_eq!(
+            quality_extension(&row("video", 0, "L", "webm", "", "u")),
+            "webm"
+        );
+        assert_eq!(quality_extension(&row("audio", 0, "L", "m3u8", "", "u")), "m4a");
+    }
+
+    #[test]
+    fn base64_decode_handles_padding_and_whitespace() {
+        assert_eq!(base64_decode("SGVsbG8="), Some(b"Hello".to_vec()));
+        assert_eq!(base64_decode("SG Vs\nbG8="), base64_decode("SGVsbG8="));
+        assert!(base64_decode("!!!!").is_none());
+    }
 }

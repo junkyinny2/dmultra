@@ -6,6 +6,33 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Done
 
+### v0.086 - full quality lists (service-worker manifest parsing) + panel polish (done 2026-12-02)
+
+- [x] User feedback on v0.085: the dropdown had few options (often only the autoplaying
+      preview clip) because the playlist fetch ran in the content script, where page
+      CORS blocks most CDNs.
+- [x] `browser-extension/background.js`: `parseManifest` in the service worker - fetches
+      HLS/DASH with `<all_urls>` permissions (cookies first, cookieless retry), parses
+      variants (`RESOLUTION`/`BANDWIDTH`/`CODECS`), `EXT-X-MEDIA` audio, media-playlist
+      duration, DASH representations, and replies with structured `manifestParsed` rows.
+- [x] `browser-extension/content.js`: manifests now go to the background
+      (`requestManifest`, deduped per URL); the local parser remains the fallback when
+      the background reports failure; rows merge through `addVideo`.
+- [x] Row caps raised: content sends 14, the panel lists 12 (best-first, audio last).
+- [x] `src/overlay.rs`: the dropdown grows leftward so the pill stays put; header clicks
+      close the panel; `menu open`/`preview frame decoded` log lines;
+      `suggested_filename()` extracted with unit tests (title stem, `1080p` tag, audio,
+      container, no doubled extension); `quality_short_label` no longer dumps raw labels
+      into file names.
+- [x] Tests: extension **17/17**, Rust **45/45**, `checkpoint.ps1 test -StopApp` green.
+- [x] Live proof (`C:\tmp\probe_overlay_v086.ps1` on the deployed exes): pill 190x32
+      visible, preview decoded, menu 420x244, row click logged
+      `queued: M3U8 - 1920x1080 -> Overlay probe (1080p).ts`; foreground rule re-proved
+      (panel refuses to show while the console owns the foreground).
+- [ ] Human step: `chrome://extensions` -> Reload (the sync already wrote 0.28.5 to
+      `Downloads\browser-extension`), then on a streaming site confirm the dropdown
+      lists every quality of the real show, not just the preview.
+
 ### v0.085 - Video DownloadHelper-style media list, preview and file names (done 2026-12-02)
 
 - [x] Studied the installed VDH extension with REA (`rea analyze-javascript-application`):

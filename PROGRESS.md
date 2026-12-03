@@ -1,5 +1,44 @@
 # DM Ultra - Progress log
 
+## v0.086 (released 2026-12-02)
+- User report after v0.085: the dropdown "doesn't have all the options that IDM and
+  Video DownloadHelper have" and it "only downloads the preview before the show" -
+  on streaming sites a short preview clip autoplays first, its manifest was the only
+  one parsed, and the quality list collapsed to that single row.
+- Root cause: the playlist fetch lived in the **content script**, where the page's
+  CORS policy blocks most CDN manifests (`parseHLS` fell back to the bare manifest
+  row). The fix moves HLS/DASH parsing into the **background service worker**
+  (`parseManifest` action, `manifestRowsFromHLS`/`manifestRowsFromDASH`), which has
+  `<all_urls>` host permissions and reads cross-origin playlists - the same reason
+  VDH parses playlists in its worker. Cookies are offered first
+  (`credentials: 'include'`), then a cookieless retry; on failure the content
+  script still tries a same-origin fetch itself. Rows (variant URL, resolution,
+  bandwidth, estimated size, container, audio renditions) travel back as
+  `manifestParsed` and merge into `addVideo`'s dedupe/upgrade logic.
+- Options count: the content script sends up to 14 rows and the panel lists 12
+  (was 10); sorting stays best-resolution-first with audio tracks last.
+- Panel fixes found while probing: the pill no longer teleports 230 px sideways
+  when the dropdown opens (the menu now grows leftward from the pill's fixed
+  right edge), and a click on the preview header closes the panel like VDH.
+  New log lines: `menu open: N streams`, `preview frame decoded: WxH`.
+- File names: `suggested_filename()` extracted and unit-tested - title stem
+  (URL-segment fallback), resolution tag (`1080p`) only from heights, audio rows
+  tagged `Audio`, container extension (`ts` for MPEG-TS, `mp4` for fMP4), and a
+  stem that already ends in the extension is not doubled (`clip.mp4`, not
+  `clip.mp4.mp4`).
+- Tests: extension **17/17** (background parser returns variants + audio with
+  cookie-first fetch; content applies `manifestParsed` rows; one parseManifest per
+  URL; page fetches no longer parse locally), Rust **45/45** (seven filename/
+  base64/container cases added).
+- Live probe (`C:\tmp\probe_overlay_v086.ps1`, deployed binaries): pill visible
+  190x32, `preview frame decoded: 64x36`, menu opens 420x244 with header + 3 rows,
+  row click logged `queued: M3U8 - 1920x1080 -> Overlay probe (1080p).ts`; the
+  probe's fake download entry was removed from state.json afterwards. The first
+  probe attempt also proved the foreground rule still works: with the console (not
+  Chrome) focused, the overlay correctly refused to appear.
+- Suite: `checkpoint.ps1 test -StopApp` green - 45 rust, 17 extension, 44 drag
+  frames median 0.2 ms.
+
 ## v0.085 (released 2026-12-02)
 - Goal: make the video panel behave like Video DownloadHelper - clicking
   "Download this video" opens a media list with a preview frame, one row per

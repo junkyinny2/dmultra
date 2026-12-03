@@ -272,7 +272,40 @@ function addVideo(url, format, quality, extra) {
 
 // Parse m3u8 master playlist for variant resolutions, bitrates and the
 // separate audio renditions players fetch alongside the video.
+//
+// This local parser is the FALLBACK: the normal path asks the background
+// service worker to fetch and parse the playlist, because the background has
+// <all_urls> host permissions and reads cross-origin playlists that the page's
+// CORS policy blocks here. When the background cannot parse it (network error,
+// 403, unknown body), the content script tries the same fetch itself.
 const hlsParsing = new Set();
+const manifestRequested = new Set();
+function requestManifest(url) {
+  if (manifestRequested.has(url)) return;
+  manifestRequested.add(url);
+  try {
+    chrome.runtime.sendMessage({ action: 'parseManifest', url });
+    return;
+  } catch (e) {
+    manifestRequested.delete(url);
+  }
+  // No background reachable - parse here (subject to page CORS).
+  parseHLS(url);
+}
+
+function applyManifestRows(url, rows) {
+  for (const row of rows || []) {
+    if (!row || !row.url) continue;
+    addVideo(row.url, row.format || 'm3u8', row.quality || '', {
+      detail: row.detail || '',
+      kind: row.kind || 'video',
+      height: Number(row.height) || 0,
+      bandwidth: Number(row.bandwidth) || 0,
+      size: Number(row.size) || 0,
+      container: row.container || '',
+    });
+  }
+}
 async function parseHLS(url) {
   if (hlsParsing.has(url)) return;
   hlsParsing.add(url);
@@ -581,7 +614,7 @@ function sendOverlayUpdateNow() {
       // this the rectangle misses the browser window and the panel never shows.
       dpr: window.devicePixelRatio || 1,
       poster: sendPoster,
-      qualities: ordered.slice(0, 12).map((v) => ({
+      qualities: ordered.slice(0, 14).map((v) => ({
         label: v.label,
         detail: v.detail || '',
         url: v.url,
@@ -596,13 +629,24 @@ function sendOverlayUpdateNow() {
   } catch (e) {}
 }
 
-// Layer 1: Background webRequest detection.
+// Layer 1: Background webRequest detection, plus the service worker's parsed
+// manifest rows (variants, bitrates, audio tracks).
 chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.action === 'manifestParsed' && msg.url) {
+    if (!msg.ok) {
+      // The background could not read the playlist - fall back to a fetch
+      // from the page context (same-origin playlists still work there).
+      manifestRequested.delete(msg.url);
+      parseHLS(msg.url);
+      return;
+    }
+    applyManifestRows(msg.url, msg.rows);
+    return;
+  }
   if (msg && msg.action === 'videoUrlFound' && msg.url) {
     const fmt = msg.format || '';
     const size = Number(msg.size) || 0;
-    if (fmt === 'm3u8') parseHLS(msg.url);
-    else if (fmt === 'mpd') parseDASH(msg.url);
+    if (fmt === 'm3u8' || fmt === 'mpd') requestManifest(msg.url);
     else addVideo(msg.url, fmt || fmtFromUrl(msg.url), '', { size });
   }
 });
@@ -612,15 +656,13 @@ function scanForVideo() {
   document.querySelectorAll('video, object, embed').forEach((el) => {
     const src = el.currentSrc || el.src || el.getAttribute('src') || '';
     if (/^https?:/i.test(src) && MEDIA_RE.test(src)) {
-      if (fmtFromUrl(src) === 'm3u8') parseHLS(src);
-      else if (fmtFromUrl(src) === 'mpd') parseDASH(src);
+      if (fmtFromUrl(src) === 'm3u8' || fmtFromUrl(src) === 'mpd') requestManifest(src);
       else addVideo(src, fmtFromUrl(src), '');
     }
     el.querySelectorAll('source').forEach((s) => {
       const u = s.src || s.getAttribute('src') || '';
       if (/^https?:/i.test(u) && MEDIA_RE.test(u)) {
-        if (fmtFromUrl(u) === 'm3u8') parseHLS(u);
-        else if (fmtFromUrl(u) === 'mpd') parseDASH(u);
+        if (fmtFromUrl(u) === 'm3u8' || fmtFromUrl(u) === 'mpd') requestManifest(u);
         else addVideo(u, fmtFromUrl(u), '');
       }
     });
@@ -638,8 +680,7 @@ try {
     const result = origFetch.apply(this, args);
     const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
     if (url && MEDIA_RE.test(url)) {
-      if (fmtFromUrl(url) === 'm3u8') parseHLS(url);
-      else if (fmtFromUrl(url) === 'mpd') parseDASH(url);
+      if (fmtFromUrl(url) === 'm3u8' || fmtFromUrl(url) === 'mpd') requestManifest(url);
       else addVideo(url, fmtFromUrl(url), '');
     }
     return result;
@@ -649,9 +690,9 @@ try {
   const origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(method, url, ...rest) {
     if (url && MEDIA_RE.test(String(url))) {
-      if (fmtFromUrl(String(url)) === 'm3u8') parseHLS(String(url));
-      else if (fmtFromUrl(String(url)) === 'mpd') parseDASH(String(url));
-      else addVideo(String(url), fmtFromUrl(String(url)), '');
+      const fmt = fmtFromUrl(String(url));
+      if (fmt === 'm3u8' || fmt === 'mpd') requestManifest(String(url));
+      else addVideo(String(url), fmt, '');
     }
     return origOpen.apply(this, [method, url, ...rest]);
   };

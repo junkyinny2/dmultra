@@ -142,10 +142,19 @@ test('leaves ordinary web navigation alone', () => {
   assert.equal(harness.sent.length, 0);
 });
 
-test('does not recursively parse an HLS playlist fetched by the parser', async () => {
+test('hands manifest URLs to the service worker instead of fetching them locally', async () => {
   const harness = createClickHarness();
+  // The player itself fetches the playlist twice (the fetch hook sees both).
+  await harness.window.fetch('https://host.test/video.m3u8');
   await harness.window.fetch('https://host.test/video.m3u8');
   await new Promise((resolve) => setImmediate(resolve));
+  // Exactly one parseManifest request - the parser never refetches the
+  // playlist from the page context.
+  const requests = harness.sent.filter((m) => m.action === 'parseManifest');
+  assert.deepEqual(
+    Array.from(requests, (m) => m.url),
+    ['https://host.test/video.m3u8']
+  );
   assert.deepEqual(harness.fetchCalls, [
     'https://host.test/video.m3u8',
     'https://host.test/video.m3u8',
@@ -265,6 +274,76 @@ test('expands an HLS master playlist into variants and audio tracks', async () =
   assert.equal(rows[0].url, 'https://host.test/v1080/index.m3u8');
   assert.equal(rows[3].kind, 'audio');
   assert.equal(rows[3].url, 'https://host.test/audio/en.m3u8');
+});
+
+test('applies manifest rows parsed by the service worker', () => {
+  const video = {
+    paused: false,
+    ended: false,
+    readyState: 2,
+    videoWidth: 1920,
+    videoHeight: 1080,
+    currentSrc: 'https://host.test/player.mp4',
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 360,
+    }),
+  };
+  const harness = createClickHarness({ videos: [video] });
+  harness.context.applyManifestRows('https://host.test/master.m3u8', [
+    {
+      url: 'https://host.test/v1080/index.m3u8',
+      format: 'm3u8',
+      quality: '1920x1080',
+      detail: 'HLS · 5.0 Mbps · 84 MB',
+      kind: 'video',
+      height: 1080,
+      bandwidth: 5000000,
+      size: 0,
+      container: '',
+    },
+    {
+      url: 'https://host.test/audio/en.m3u8',
+      format: 'm3u8',
+      quality: 'English',
+      detail: 'Audio',
+      kind: 'audio',
+      height: 0,
+      bandwidth: 0,
+      size: 0,
+      container: '',
+    },
+  ]);
+  const heartbeat = harness.intervals.find(({ delay }) => delay === 2000);
+  heartbeat.callback();
+
+  const overlay = harness.sent
+    .filter(({ action }) => action === 'videoOverlay')
+    .pop();
+  const rows = Array.from(overlay.qualities, (q) => ({
+    label: q.label,
+    detail: q.detail,
+    kind: q.kind,
+  }));
+  assert.deepEqual(rows, [
+    { label: 'M3U8 - 1920x1080', detail: 'HLS · 5.0 Mbps · 84 MB', kind: 'video' },
+    { label: 'M3U8 - English', detail: 'Audio', kind: 'audio' },
+  ]);
+});
+
+test('asks the service worker to parse a manifest once per URL', () => {
+  const harness = createClickHarness();
+  harness.context.requestManifest('https://host.test/master.m3u8');
+  harness.context.requestManifest('https://host.test/master.m3u8');
+
+  const requests = harness.sent.filter((m) => m.action === 'parseManifest');
+  assert.deepEqual(
+    Array.from(requests, (m) => m.url),
+    ['https://host.test/master.m3u8'],
+    'duplicate manifest requests are suppressed'
+  );
 });
 
 test('sends page metadata and survives a missing canvas preview', () => {
