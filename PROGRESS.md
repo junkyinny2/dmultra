@@ -1,4 +1,47 @@
-# DM Ultra — Progress log
+# DM Ultra - Progress log
+
+## v0.085 (released 2026-12-02)
+- Goal: make the video panel behave like Video DownloadHelper - clicking
+  "Download this video" opens a media list with a preview frame, one row per
+  selectable stream (resolution, bitrate, size, audio tracks), and downloads save
+  under a human file name. The installed VDH extension (Chrome MV3, JS +
+  WebAssembly) was reverse-engineered with REA as the design reference; Ghidra does
+  not apply to it (no native PE/ELF) and the WASM internals remain unverified.
+- Extension (`content.js`): `addVideo` now records `label`, `detail`, `kind`,
+  `height`, `bandwidth`, `size`, `codecs` and `container`. `parseHLS` understands
+  master playlists (`RESOLUTION`, `BANDWIDTH`, `FRAME-RATE`, `CODECS`) and
+  `EXT-X-MEDIA` audio renditions, and estimates the size from bitrate x duration.
+  `parseDASH` reads the best `Representation` and `mediaPresentationDuration` but
+  offers one "auto" row, because `dash.rs` only handles the first representation.
+  Direct media gets its size from the response `Content-Length` now sent by
+  `background.js`. A 320 px JPEG frame is captured from the playing `<video>` via
+  canvas (cached for 8 s, skipped when the canvas is tainted or unavailable) and
+  sent with the heartbeat as a data URL.
+- Panel (`src/overlay.rs`): 420-wide menu, 92 px header with the preview thumbnail
+  (`StretchDIBits`, BGRA top-down), page title, duration and site, then 40 px rows
+  with a 4K/FHD/HD/SD/A badge, the quality ("1080p", "Audio - English") and a detail
+  line ("HLS - 5.0 Mbps - 84 MB"). Up to 10 rows; sorted by resolution/bitrate with
+  audio-only tracks last. Clicking a row queues that URL. The poster JPEG is decoded
+  with the existing `image` crate and a small hand-written base64 decoder (no new
+  dependency).
+- File name: the queued pending message now carries `filename`
+  (`<page title> (1080p).ts`), derived from the page title, the row's height/label
+  and the real container (fMP4 vs TS). `browser::take_pending` returns a
+  `BrowserCapture { urls, referer, filename }` and `gui.rs` uses the suggested name
+  once, so an HLS download is no longer saved as `index.m3u8`.
+- Tests: extension **14/14** (new HLS-master and page-metadata/poster-guard cases;
+  the HLS case checks variants, audio, bitrate detail and URLs). Rust **38/38**
+  (new `capture_from_payload` cases for filename/referer, batches and blanks).
+  `checkpoint.ps1 test -StopApp` green: 38 unit, 14 extension, drag median 0.2 ms.
+- Release: `VERSION` 0.085, package 0.28.4, both exes rebuilt and deployed to
+  `C:\dmultra`; `dmultra browser` regenerated `C:\dmultra\browser-extension` (0.28.4)
+  and refreshed `Downloads\browser-extension`. Chrome still needs one
+  `chrome://extensions` -> Reload.
+- VDH reference facts used: `webRequest` sniffing, HLS/DASH detection, header
+  replay (referer only here), offscreen libav remux, OPFS -> `downloads.download`.
+  Cookie replay and live preview were deliberately not implemented (would need the
+  `cookies` permission / a persistent stream, and the panel is a native Win32
+  window).
 
 ## v0.084 (released 2026-12-02)
 - Report: the "Download this video" popup is no longer visible over videos, and it

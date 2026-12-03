@@ -335,6 +335,28 @@ listener, and never re-parse an unchanged heartbeat every frame (that produced t
 their detected video URL; merging adaptive audio+video needs a separate, explicit
 step (FFmpeg remux or muxing) and is not implied by this decision.
 
+### D-032 The media panel mirrors VDH's stream list, but stays a native Win32 panel - locked (2026-12-02)
+Video DownloadHelper's media list (reverse-engineered with REA; its MV3 service
+worker is JS + WebAssembly, so Ghidra does not apply) is the UX reference: a preview
+of the playing video, one row per stream with resolution/bitrate/size, separate
+audio tracks, and a human file name on save. DM Ultra implements that with the
+existing native panel, not a DOM overlay:
+- `content.js` expands HLS master playlists into variant URLs and `EXT-X-MEDIA`
+  audio rows, reports DASH as a single "auto" row (because `dash.rs` only handles the
+  first representation), and captures one 320 px JPEG frame through a canvas
+  (skipped when tainted/unavailable; cached for 8 s).
+- `overlay.rs` draws a 420-wide, 92 px-header panel with a GDI `StretchDIBits`
+  thumbnail and 40 px rows, sorted best-first with audio last, capped at 10 rows.
+- Clicking a row queues `{url, referer, filename}`; `browser::take_pending` returns
+  `BrowserCapture` and the GUI uses the suggested name once, so HLS saves as
+  `<title> (1080p).ts` instead of `index.m3u8`.
+- Deliberately absent: cookie replay (needs the `cookies` permission and manifest
+  reload; `referer` is sent) and a live video preview (the panel is a native window,
+  so a periodic JPEG is the preview).
+Consequence: do not replace the panel with a browser-action page or DOM element, and
+do not promise per-representation DASH URLs until `dash.rs` actually selects a
+representation.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

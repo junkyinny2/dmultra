@@ -1,6 +1,12 @@
 // Native messaging bridge to DM Ultra.
 const HOST = 'com.dmultra.nm';
+// Which frame may drive the floating panel. A frame keeps ownership only
+// while it keeps reporting; after OWNER_TTL_MS the floor is open again so a
+// video that appears later (an iframe player after an SPA route change, say)
+// can take the panel over. Previously the first frame that ever reported
+// blocked every other frame until the tab itself was closed.
 let activeOverlayOwner = null;
+const OWNER_TTL_MS = 2500;
 
 function send(msg) {
   chrome.runtime.sendNativeMessage(HOST, msg, () => {
@@ -17,11 +23,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       frameId: sender.frameId || 0,
       area: Math.max(0, Number(msg.w) || 0) * Math.max(0, Number(msg.h) || 0),
     };
+    owner.at = Date.now();
     if (
       activeOverlayOwner &&
       activeOverlayOwner.tabId === owner.tabId &&
       activeOverlayOwner.frameId !== owner.frameId &&
-      owner.area <= activeOverlayOwner.area
+      owner.area <= activeOverlayOwner.area &&
+      owner.at - (activeOverlayOwner.at || 0) < OWNER_TTL_MS
     ) {
       return;
     }
@@ -60,12 +68,42 @@ function requestFromPage(action, tab) {
 // use MSE, blob: URLs, or lazy-loaded players.
 // ---------------------------------------------------------------------------
 const NET_MEDIA_RE = /\.(m3u8|mpd|mp4|webm|mkv|flv|mp3|m4a|mpg|mpeg|wav|ogg|aac)(\?|#|$)/i;
-// Track best video per tab: prefer playlists and direct files over segments.
-const tabVideos = new Map(); // tabId -> {url, format, priority}
+// Per-tab media bookkeeping. `best` drives the button label/URL, `notified`
+// remembers every URL already handed to the content script (so a stream is
+// never offered twice), and `manifests` re-sends the HLS/DASH playlists on a
+// query so the quality list stays complete after a content-script reload.
+const tabVideos = new Map(); // tabId -> {best, notified:Set, manifests:Map}
+const MAX_NOTIFIED = 24;
+const AUDIO_FORMATS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'];
 function videoPriority(fmt) {
   if (fmt === 'm3u8' || fmt === 'mp4') return 3;
   if (fmt === 'mpd' || fmt === 'webm' || fmt === 'mkv') return 2;
+  if (AUDIO_FORMATS.indexOf(fmt) >= 0) return 1;
   return 1;
+}
+function noteVideo(tabId, url, format, prio, size) {
+  if (tabId < 0 || prio < 1 || !url) return;
+  let entry = tabVideos.get(tabId);
+  if (!entry) {
+    entry = { best: null, notified: new Set(), manifests: new Map() };
+    tabVideos.set(tabId, entry);
+  }
+  const isManifest = format === 'm3u8' || format === 'mpd';
+  const isAudio = AUDIO_FORMATS.indexOf(format) >= 0;
+  const better = !entry.best || prio > entry.best.priority;
+  if (better) entry.best = { url, format, priority: prio };
+  if (isManifest) entry.manifests.set(url, format);
+  // Offer a stream the first time it is seen when it is a new best, a
+  // playlist (whose variants become the quality list) or an audio track.
+  const shouldSend = !entry.notified.has(url) && (better || isManifest || isAudio);
+  if (!shouldSend) return;
+  if (entry.notified.size >= MAX_NOTIFIED) entry.notified.clear();
+  entry.notified.add(url);
+  const message = { action: 'videoUrlFound', url, format };
+  if (Number(size) > 0) message.size = Number(size);
+  chrome.tabs.sendMessage(tabId, message, () => {
+    void chrome.runtime.lastError;
+  });
 }
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
@@ -75,18 +113,7 @@ chrome.webRequest.onBeforeRequest.addListener(
     const m = url.match(NET_MEDIA_RE);
     if (!m) return;
     const format = m[1].toLowerCase();
-    const prio = videoPriority(format);
-    if (prio < 1) return;
-    const existing = tabVideos.get(details.tabId);
-    if (!existing || prio > existing.priority) {
-      tabVideos.set(details.tabId, { url, format, priority: prio });
-      // Notify the content script in that tab.
-      chrome.tabs.sendMessage(details.tabId, {
-        action: 'videoUrlFound',
-        url: url,
-        format: format,
-      }, () => { void chrome.runtime.lastError; });
-    }
+    noteVideo(details.tabId, url, format, videoPriority(format));
   },
   { urls: ['<all_urls>'] },
   []
@@ -107,6 +134,16 @@ function contentTypeOf(headers) {
   }
   return '';
 }
+function contentLengthOf(headers) {
+  if (!Array.isArray(headers)) return 0;
+  for (const header of headers) {
+    if (header && String(header.name).toLowerCase() === 'content-length') {
+      const n = parseInt(String(header.value || ''), 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return 0;
+}
 function formatFromContentType(value) {
   const type = String(value || '').split(';')[0].trim().toLowerCase();
   switch (type) {
@@ -123,6 +160,21 @@ function formatFromContentType(value) {
     case 'audio/x-mpegurl': return 'm3u8';
     case 'application/dash+xml': return 'mpd';
     case 'video/mp2t': return 'ts';
+    // Audio tracks: IDM lists these as separate options so the audio of a
+    // video can be saved on its own (decompile: "Save audio as separate file").
+    case 'audio/mpeg': return 'mp3';
+    case 'audio/mp4':
+    case 'audio/x-m4a':
+    case 'audio/m4a': return 'm4a';
+    case 'audio/aac':
+    case 'audio/aacp': return 'aac';
+    case 'audio/wav':
+    case 'audio/x-wav':
+    case 'audio/wave': return 'wav';
+    case 'audio/flac':
+    case 'audio/x-flac': return 'flac';
+    case 'audio/opus':
+    case 'audio/ogg': return 'ogg';
     default: return '';
   }
 }
@@ -146,15 +198,7 @@ if (chrome.webRequest.onResponseStarted &&
       if (!format) return;
       const prio = sniffPriority(format);
       if (prio <= 0) return;
-      const existing = tabVideos.get(details.tabId);
-      if (!existing || prio > existing.priority) {
-        tabVideos.set(details.tabId, { url, format, priority: prio });
-        chrome.tabs.sendMessage(details.tabId, {
-          action: 'videoUrlFound',
-          url: url,
-          format: format,
-        }, () => { void chrome.runtime.lastError; });
-      }
+      noteVideo(details.tabId, url, format, prio, contentLengthOf(details.responseHeaders));
     },
     { urls: ['<all_urls>'] },
     ['responseHeaders']
@@ -171,13 +215,18 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Handle "what videos do you know about" queries from the content script.
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.action === 'queryVideos' && sender.tab && sender.tab.id != null) {
-    const v = tabVideos.get(sender.tab.id);
-    if (v) {
-      chrome.tabs.sendMessage(sender.tab.id, {
-        action: 'videoUrlFound',
-        url: v.url,
-        format: v.format,
-      }, () => { void chrome.runtime.lastError; });
+    const entry = tabVideos.get(sender.tab.id);
+    if (!entry) return;
+    const send = (url, format) => chrome.tabs.sendMessage(sender.tab.id, {
+      action: 'videoUrlFound',
+      url,
+      format,
+    }, () => { void chrome.runtime.lastError; });
+    // Re-send the best stream plus every playlist so the content script can
+    // rebuild the full quality list after it was reloaded.
+    if (entry.best) send(entry.best.url, entry.best.format);
+    for (const [url, format] of entry.manifests) {
+      if (!entry.best || url !== entry.best.url) send(url, format);
     }
   }
 });

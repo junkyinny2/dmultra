@@ -209,3 +209,125 @@ test('refreshes the native overlay before its stale heartbeat timeout', () => {
     2
   );
 });
+
+test('expands an HLS master playlist into variants and audio tracks', async () => {
+  const video = {
+    paused: false,
+    ended: false,
+    readyState: 2,
+    videoWidth: 1920,
+    videoHeight: 1080,
+    currentSrc: 'https://host.test/player.mp4',
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 360,
+    }),
+  };
+  const harness = createClickHarness({ videos: [video] });
+  harness.window.fetch = async (url) => {
+    if (url.endsWith('master.m3u8')) {
+      return {
+        text: async () => [
+          '#EXTM3U',
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",LANGUAGE="en",URI="audio/en.m3u8"',
+          '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"',
+          'v1080/index.m3u8',
+          '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720',
+          'v720/index.m3u8',
+          '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360',
+          'v360/index.m3u8',
+        ].join('\n'),
+      };
+    }
+    return { text: async () => '' };
+  };
+  await harness.context.parseHLS('https://host.test/master.m3u8');
+  const heartbeat = harness.intervals.find(({ delay }) => delay === 2000);
+  heartbeat.callback();
+
+  const overlay = harness.sent
+    .filter(({ action }) => action === 'videoOverlay')
+    .pop();
+  const rows = Array.from(overlay.qualities, (q) => ({
+    label: q.label,
+    detail: q.detail,
+    kind: q.kind,
+    height: q.height,
+    url: q.url,
+  }));
+  assert.equal(rows.length, 4, 'three video variants plus one audio track');
+  assert.equal(rows[0].label, 'M3U8 - 1920x1080', 'best variant is first');
+  assert.equal(rows[0].height, 1080);
+  assert.match(rows[0].detail, /HLS/, 'rows carry the stream kind');
+  assert.match(rows[0].detail, /5\.0 Mbps/, 'rows carry the bitrate');
+  assert.equal(rows[0].url, 'https://host.test/v1080/index.m3u8');
+  assert.equal(rows[3].kind, 'audio');
+  assert.equal(rows[3].url, 'https://host.test/audio/en.m3u8');
+});
+
+test('sends page metadata and survives a missing canvas preview', () => {
+  const video = {
+    paused: false,
+    ended: false,
+    readyState: 2,
+    duration: 754,
+    videoWidth: 1280,
+    videoHeight: 720,
+    currentSrc: 'https://host.test/movie.mp4',
+    getBoundingClientRect: () => ({
+      left: 20,
+      top: 30,
+      right: 820,
+      bottom: 480,
+    }),
+  };
+  const harness = createClickHarness({ videos: [video] });
+  harness.context.addVideo(video.currentSrc, 'mp4', '');
+  const heartbeat = harness.intervals.find(({ delay }) => delay === 2000);
+  heartbeat.callback();
+
+  const overlay = harness.sent
+    .filter(({ action }) => action === 'videoOverlay')
+    .pop();
+  assert.equal(overlay.site, 'page.test');
+  assert.equal(overlay.referer, 'https://page.test/', 'referer is the page URL');
+  assert.equal(overlay.duration, '12:34', 'playing duration is reported');
+  assert.equal(overlay.poster, '', 'no preview when the canvas API is absent');
+});
+
+test('lists every detected stream with the best quality first', () => {
+  const video = {
+    paused: false,
+    ended: false,
+    readyState: 2,
+    videoWidth: 1920,
+    videoHeight: 1080,
+    currentSrc: 'https://host.test/player.mp4',
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 360,
+    }),
+  };
+  const harness = createClickHarness({ videos: [video] });
+  // A typical HLS player exposes several variants plus a separate audio track;
+  // IDM's dropdown lists all of them, not just the single "best" one.
+  harness.context.addVideo('https://host.test/720.m3u8', 'm3u8', '1280x720');
+  harness.context.addVideo('https://host.test/1080.m3u8', 'm3u8', '1920x1080');
+  harness.context.addVideo('https://host.test/audio.m4a', 'm4a', 'Audio');
+  // The per-scan throttle batches the first two addVideo calls; the 2 s
+  // heartbeat flushes the full list.
+  const heartbeat = harness.intervals.find(({ delay }) => delay === 2000);
+  heartbeat.callback();
+
+  const overlay = harness.sent
+    .filter(({ action }) => action === 'videoOverlay')
+    .pop();
+  const labels = Array.from(overlay.qualities, (q) => q.label);
+  assert.equal(labels.length, 3, 'all detected streams are offered');
+  assert.deepEqual(labels.slice(0, 2), ['M3U8 - 1920x1080', 'M3U8 - 1280x720']);
+  assert.ok(labels.includes('M4A - Audio'), 'the audio track is offered too');
+});

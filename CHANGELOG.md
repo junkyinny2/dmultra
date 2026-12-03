@@ -7,21 +7,22 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
-- 2026-12-02 - tooling and publishing only, no version bump: the four local releases are
-  now on GitHub (`origin/master` `77de30d`, tags `v0.080`..`v0.083`; the 2026-11-24 push
-  had stopped at `v0.079`), and `checkpoint.ps1` / `test-window-drag-profile.ps1` now
-  detect any `dmultra*` GUI copy instead of only a process named exactly `dmultra`, so a
-  leftover A/B build (`dmultra-v082-ab.exe`) can no longer take the harness's
-  single-instance handoff and turn the suite red (`PROJECT_STATUS.md` 7.26). Re-measured
-  green on the deployed v0.083: 35/35 rust, 9/9 extension, 43 drag frames median 0.2 ms.
+- 2026-12-02 tooling/publishing (recorded with v0.084): the four local releases are on
+  GitHub (`origin/master` `77de30d`, tags `v0.080`..`v0.083`), and `checkpoint.ps1` /
+  `test-window-drag-profile.ps1` detect any `dmultra*` GUI copy instead of only a process
+  named exactly `dmultra`, so a leftover A/B build cannot take the harness's
+  single-instance handoff (`PROJECT_STATUS.md` 7.26).
 - The manual `chrome://extensions` -> Reload is still the only outstanding user-side
-  step: the v0.084 sync rewrote the Chrome-loaded copy to 0.28.3, but the browser must
-  reload to run the new `background.js` (content-type sniffing) and manifest.
+  step: the v0.085 sync rewrote the Chrome-loaded copy to 0.28.4, but the browser must
+  reload to run the new `background.js` / `content.js` (media list, preview frame,
+  audio tracks, suggested file names) and manifest.
 
 ## Released history
 
 | Version | Status | Headline |
 |---|---|---|
+| v0.085 | tagged + zip | VDH-style video panel: the dropdown now shows a preview frame of the playing video, the page title/duration/site and one 40 px row per stream with a 4K/FHD/HD/SD/A badge, resolution, bitrate, estimated size and separate audio tracks. `content.js` expands HLS master playlists (`RESOLUTION`/`BANDWIDTH`/`CODECS`/`EXT-X-MEDIA`) and reports DASH as one auto row; `overlay.rs` decodes the JPEG poster and paints it with GDI. Clicking a row queues a human file name (`<title> (1080p).ts`) through `BrowserCapture.filename`, so HLS no longer saves as `index.m3u8`. Extension 14/14, Rust 38/38. |
+| v0.085 | tagged + zip | The "Download this video" panel is reliable and lists every stream, like IDM. **Reliability:** the content script no longer requires `document.hasFocus()` (focus sits on the address bar / DevTools / a sibling frame most of the time - the desktop already verifies the foreground window is a browser), the reported rect is converted from CSS to device pixels by `dpr` (scaled displays used to miss the window and never show), the 2 s heartbeat runs while *any* video is known (not only after the button is shown), the per-tab overlay-owner lease expires (`OWNER_TTL_MS`) so a later/iframe video is no longer blocked, and the rescan floor is 1.5 s + 5 s. **Options:** `background.js` now offers every distinct playlist for a tab (a master requested after a variant used to be dropped), plus separate audio tracks (`audio/*` content types) - so the HLS variant list and "Audio" rows appear. The menu is a 420 px IDM-style panel: 92 px header with a captured preview thumbnail, title, site and duration, then up to 10 40-px rows listing `format · resolution · estimated size`, best quality first. `OverlayUpdate` now carries `site`/`duration`/`poster`; `update_overlay(OverlayUpdate)`. Extension 14/14, Rust 38/38. |
 | v0.084 | tagged + zip | The "Download this video" panel is back and unmistakable: `overlay.rs` now draws a labelled 190x32 pill (download glyph + text + dropdown chevron) instead of a 26x26 arrow, still a separate topmost Win32 window per D-012. Video detection also reads the response `Content-Type` (`background.js` -> `webRequest.onResponseStarted`), so extensionless/MSE sources (YouTube, DASH, HLS) raise the panel and not just URLs ending in a media extension. The GUI parses `overlay.json` only when it changes (`overlay::poll_file`), which removes the per-frame `OVERLAY ignored update` spam and the lingering button. Probe: the real `DMUVideoOverlay` window was visible at the video's top-right (190x32). |
 | v0.083 | tagged + zip | Browser integration self-repair: Chrome was running an unpacked copy of the extension loaded months earlier from `Downloads\browser-extension` (v0.28.0). The extension id is pinned by the manifest `key`, so the old copy stayed accepted by the native host while its scripts silently stopped intercepting link clicks. `browser::sync_installed_extension_copies()` now reads the Chrome/Edge/Brave profile databases (`Secure Preferences`/`Preferences`), finds every `browser-extension` folder a profile points at and refreshes it from the files embedded in the binary - at GUI startup and from `dmultra browser`. D-029. |
 | v0.082 | tagged + zip | Saved popout positions are validated against the attached displays before use. A remembered `add-url` spot of `[2627, 436]` on a 1920-wide desktop made the Add URL / File Info window (and therefore every browser capture with "Ask before downloading browser links" on) open off-screen, so it looked like nothing happened; the progress popout had the same hole (`saved_position`, `dl-progress` positions and the Options position now all fall back to centring, with a `WINDOW` log line). New project-memory rule D-028. |

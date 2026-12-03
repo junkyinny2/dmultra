@@ -6,6 +6,35 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Done
 
+### v0.085 - Video DownloadHelper-style media list, preview and file names (done 2026-12-02)
+
+- [x] Studied the installed VDH extension with REA (`rea analyze-javascript-application`):
+      MV3 JS/HTML + WebAssembly, so Ghidra (12.1.3, below REA's 12.2 floor) does not
+      apply; WASM internals were not verified. Used its media-list UX as the reference.
+- [x] `browser-extension/content.js`: richer `addVideo` records (`label`, `detail`,
+      `kind`, `height`, `bandwidth`, `size`, `codecs`, `container`); `parseHLS` parses
+      master-playlist variants (resolution/bandwidth/frame rate/codecs) and
+      `EXT-X-MEDIA` audio tracks; `parseDASH` reports the best representation as one
+      auto row (dash.rs only handles the first representation); direct files show the
+      response `Content-Length`; poster frame captured via canvas (cached 8 s).
+- [x] `browser-extension/background.js`: passes response size to the content script and
+      recognises audio content types as selectable streams.
+- [x] `src/overlay.rs`: 420-wide VDH-style panel - preview thumbnail, title, duration,
+      site, 40 px rows with 4K/FHD/HD/SD/A badges, quality + detail ("HLS - 5.0 Mbps -
+      84 MB"), audio rows, best-first order, 10-row cap; new `OverlayUpdate`/
+      `QualityRow`/`Poster` model; base64 JPEG decode + GDI `StretchDIBits`.
+- [x] Human file names: `queue_video_download` sends `filename` (`<title> (1080p).ts`,
+      real container); `browser::take_pending` returns `BrowserCapture`; `gui.rs`
+      applies the suggested name once and falls back to the URL segment.
+- [x] Tests: extension **14/14** (HLS master expansion, page metadata, poster guard),
+      Rust **38/38** (`capture_from_payload` filename/referer/batch/blank cases),
+      `checkpoint.ps1 test -StopApp` green (drag median 0.2 ms).
+- [x] Release: VERSION 0.085, package 0.28.4; both exes deployed; `dmultra browser`
+      regenerated the 0.28.4 extension and refreshed the Chrome-loaded copy.
+- [ ] Human step: `chrome://extensions` -> Reload, then play a video and confirm the
+      dropdown shows the preview, per-quality rows and audio tracks, and that a
+      queued HLS row saves as `<title> (1080p).ts` rather than `index.m3u8`.
+
 ### v0.084 - the "Download this video" panel is visible and detection is broadened (done 2026-12-02)
 
 - [x] Root-caused the missing popup: the overlay had shrunk to a 26x26 arrow icon
@@ -384,8 +413,9 @@ checkboxes are stale, so this list is the live version)
 - [ ] HTTP: HTTP/2 and keep-alive tuning, `Range` fallbacks, 416 recovery.
 - [ ] Extension panel: per-link actions, "Download all links", media list.
 - [~] Video sniffing: MSE/`blob:` detection shipped in v0.084 (response `Content-Type`
-      sniffing via `onResponseStarted`); per-site rules, an adaptive audio+video merge
-      and a track/resolution selection UI are still missing.
+      sniffing via `onResponseStarted`); the v0.085 panel now lists per-quality streams
+      with a preview and audio tracks. Per-site rules and the adaptive audio+video merge
+      are still missing.
 - [ ] Native messaging: reconnect, multi-profile support, Firefox manifest install path.
 - [ ] Options -> Doctor: browser-integration self-check (extension, NM host, registry).
 - [ ] DASH: built-in fMP4 remux without FFmpeg; representation selection UI.

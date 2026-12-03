@@ -29,6 +29,44 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // Shared state between the GUI thread and the overlay window thread.
+
+/// One selectable stream in the dropdown. The extension supplies the label
+/// ("1080p", "Audio"), a detail line ("HLS · 5.0 Mbps · 84 MB") and the URL
+/// that must be queued when the row is clicked.
+#[derive(Clone, PartialEq)]
+pub struct QualityRow {
+    pub label: String,
+    pub detail: String,
+    pub url: String,
+    pub kind: String,
+    pub height: i32,
+    pub format: String,
+    pub container: String,
+}
+
+/// Decoded preview frame (BGRA, top-down) shown in the menu header.
+pub struct Poster {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+pub struct OverlayUpdate {
+    pub url: String,
+    pub referer: String,
+    pub title: String,
+    pub format: String,
+    pub site: String,
+    pub duration: String,
+    pub qualities: Vec<QualityRow>,
+    pub poster: Option<Poster>,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub dpr: f32,
+}
+
 pub struct OverlayState {
     /// Whether the overlay should be visible (data present + fresh).
     pub visible: AtomicBool,
@@ -45,8 +83,14 @@ pub struct OverlayState {
     pub title: std::sync::Mutex<String>,
     /// Video format label (MP4, M3U8, WEBM, etc).
     pub format: std::sync::Mutex<String>,
-    /// Available qualities (one per line: "MP4 - 1920x1080|https://...").
-    pub qualities: std::sync::Mutex<Vec<(String, String)>>,
+    /// Page host shown under the title ("youtube.com").
+    pub site: std::sync::Mutex<String>,
+    /// Playing duration ("1:24:03"), when the page reports one.
+    pub duration: std::sync::Mutex<String>,
+    /// Available qualities (label, detail, url, kind, height, format, container).
+    pub qualities: std::sync::Mutex<Vec<QualityRow>>,
+    /// Preview frame for the header thumbnail.
+    pub poster: std::sync::Mutex<Option<Arc<Poster>>>,
     /// Currently selected quality index (-1 = show main button).
     pub menu_open: AtomicBool,
     /// Overlay window handle.
@@ -76,7 +120,10 @@ impl Default for OverlayState {
             referer: std::sync::Mutex::new(String::new()),
             title: std::sync::Mutex::new(String::new()),
             format: std::sync::Mutex::new(String::new()),
+            site: std::sync::Mutex::new(String::new()),
+            duration: std::sync::Mutex::new(String::new()),
             qualities: std::sync::Mutex::new(Vec::new()),
+            poster: std::sync::Mutex::new(None),
             menu_open: AtomicBool::new(false),
             hwnd: AtomicI32::new(0),
             shutdown: AtomicBool::new(false),
@@ -93,12 +140,20 @@ impl Default for OverlayState {
 /// IDM-style "Download this video" panel. The button is a labelled pill -
 /// download glyph, the words "Download this video" and a dropdown chevron -
 /// so the option is unmistakably visible over the video. The expanded menu
-/// stays wider so the quality labels fit.
+/// shows a preview frame, the page title and one row per stream.
 const BTN_W: i32 = 190;
 const BTN_H: i32 = 32;
-const MENU_W: i32 = 320;
-const MENU_HEADER_H: i32 = 24;
-const MENU_ITEM_H: i32 = 26;
+const MENU_W: i32 = 420;
+const MENU_HEADER_H: i32 = 92;
+const MENU_ITEM_H: i32 = 40;
+/// How many detected streams the dropdown lists. IDM lists the whole set of
+/// detected qualities, so the cap is generous - the panel grows to fit them
+/// instead of clipping to a handful. Ten rows keep the panel inside a 768 px
+/// work area (32 + 92 + 10*40 = 524 px) even at 125 % scaling.
+const MAX_MENU_ITEMS: usize = 10;
+/// Preview thumbnail box inside the menu header (16:9 fitted).
+const POSTER_W: i32 = 120;
+const POSTER_H: i32 = 68;
 
 /// A video smaller than this is not "playing in a browser window" - it is
 /// usually a thumbnail, an ad slot or a bad coordinate report.
@@ -112,8 +167,18 @@ const TIMER_MS: u32 = 250;
 const COLOR_BTN_FACE: u32 = 0x00A94F1A; // #1A4FAC in BGR
 const COLOR_BTN_FACE_HOVER: u32 = 0x00D96325; // #2563D9 in BGR
 const COLOR_BTN_TEXT: u32 = 0x00FFFFFF;
-const COLOR_MENU_FACE: u32 = 0x00F0F0F0;
+const COLOR_MENU_FACE: u32 = 0x00FFFFFF;
+const COLOR_MENU_ROW_ALT: u32 = 0x00F7F8FA;
+const COLOR_MENU_HEADER: u32 = 0x00F1F3F5;
+const COLOR_MENU_BORDER: u32 = 0x00D8DCE1;
+const COLOR_MENU_TEXT: u32 = 0x002E2E2E;
+const COLOR_MENU_MUTED: u32 = 0x00686868;
 const COLOR_MENU_ITEM_HOVER: u32 = 0x00D96325;
+const COLOR_BADGE_4K: u32 = 0x008B4FD9; // purple
+const COLOR_BADGE_FHD: u32 = 0x00AC4F1A; // blue
+const COLOR_BADGE_HD: u32 = 0x008D7A17; // teal
+const COLOR_BADGE_SD: u32 = 0x00808080; // grey
+const COLOR_BADGE_AUDIO: u32 = 0x002A6FB0; // amber-blue
 
 /// Executables that host a playing video. Anything else (the DM Ultra
 /// window, Explorer, a media player, the desktop) never gets the button.
@@ -199,9 +264,48 @@ extern "system" {
     fn CreateSolidBrush(color: u32) -> isize;
     fn DeleteObject(hObject: isize) -> i32;
     fn FillRect(hdc: isize, lp_rect: *const RECT, h_brush: isize) -> i32;
+    fn FrameRect(hdc: isize, lp_rect: *const RECT, h_brush: isize) -> i32;
     fn SetBkMode(hdc: isize, mode: i32) -> i32;
     fn SetTextColor(hdc: isize, color: u32) -> u32;
     fn TextOutW(hdc: isize, x: i32, y: i32, lp_string: *const u16, c: i32) -> i32;
+    fn DrawTextW(
+        hdc: isize,
+        lpch_text: *const u16,
+        cch_text: i32,
+        lp_rect: *mut RECT,
+        format: u32,
+    ) -> i32;
+    fn StretchDIBits(
+        hdc: isize,
+        x_dest: i32,
+        y_dest: i32,
+        dest_width: i32,
+        dest_height: i32,
+        x_src: i32,
+        y_src: i32,
+        src_width: i32,
+        src_height: i32,
+        lp_bits: *const core::ffi::c_void,
+        lp_bits_info: *const BITMAPINFO,
+        usage: u32,
+        rop: u32,
+    ) -> i32;
+    fn CreateFontW(
+        c_height: i32,
+        c_width: i32,
+        c_escapement: i32,
+        c_orientation: i32,
+        c_weight: i32,
+        b_italic: u32,
+        b_underline: u32,
+        b_strike_out: u32,
+        i_char_set: u32,
+        i_out_precision: u32,
+        i_clip_precision: u32,
+        i_quality: u32,
+        i_pitch_and_family: u32,
+        lpsz_face: *const u16,
+    ) -> isize;
     fn SelectObject(hdc: isize, hgdiobj: isize) -> isize;
     fn Rectangle(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     fn SetDCPenColor(hdc: isize, color: u32) -> u32;
@@ -252,6 +356,27 @@ struct RECT {
     top: i32,
     right: i32,
     bottom: i32,
+}
+
+#[repr(C)]
+struct BITMAPINFOHEADER {
+    bi_size: u32,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: u16,
+    bi_bit_count: u16,
+    bi_compression: u32,
+    bi_size_image: u32,
+    bi_x_pels_per_meter: i32,
+    bi_y_pels_per_meter: i32,
+    bi_clr_used: u32,
+    bi_clr_important: u32,
+}
+
+#[repr(C)]
+struct BITMAPINFO {
+    bmi_header: BITMAPINFOHEADER,
+    bmi_colors: [u32; 1],
 }
 
 #[repr(C)]
@@ -331,6 +456,54 @@ const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 /// Stock GDI object index for the default GUI font (wingdi.h).
 const DEFAULT_GUI_FONT: i32 = 17;
+const NULL_BRUSH: i32 = 5;
+
+// DrawTextW flags.
+const DT_CENTER: u32 = 0x0000_0001;
+const DT_RIGHT: u32 = 0x0000_0002;
+const DT_VCENTER: u32 = 0x0000_0004;
+const DT_WORDBREAK: u32 = 0x0000_0010;
+const DT_SINGLELINE: u32 = 0x0000_0020;
+const DT_NOPREFIX: u32 = 0x0000_0800;
+const DT_END_ELLIPSIS: u32 = 0x0000_8000;
+
+// StretchDIBits.
+const BI_RGB: u32 = 0;
+const DIB_RGB_COLORS: u32 = 0;
+const SRCCOPY: u32 = 0x00CC_0020;
+
+// CreateFontW.
+const FW_NORMAL: i32 = 400;
+const FW_SEMIBOLD: i32 = 600;
+const DEFAULT_CHARSET: u32 = 1;
+const CLEARTYPE_QUALITY: u32 = 5;
+
+static FONT_NORMAL: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+static FONT_BOLD: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+/// Cached UI fonts (created once; GDI fonts live for the process lifetime).
+fn ui_font(bold: bool) -> isize {
+    let cell = if bold { &FONT_BOLD } else { &FONT_NORMAL };
+    *cell.get_or_init(|| unsafe {
+        let face: Vec<u16> = "Segoe UI".encode_utf16().chain(std::iter::once(0)).collect();
+        CreateFontW(
+            -14,
+            0,
+            0,
+            0,
+            if bold { FW_SEMIBOLD } else { FW_NORMAL },
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            face.as_ptr(),
+        )
+    })
+}
 
 static OVERLAY_STATE: std::sync::OnceLock<Arc<OverlayState>> = std::sync::OnceLock::new();
 static HOVERED: AtomicBool = AtomicBool::new(false);
@@ -368,17 +541,37 @@ fn geometry_ok(x: i32, y: i32, w: i32, h: i32) -> bool {
 }
 
 /// Update the overlay with new video info from the browser extension.
-pub fn update_overlay(
-    url: &str,
-    referer: &str,
-    title: &str,
-    format: &str,
-    qualities: Vec<(String, String)>,
-    screen_x: i32,
-    screen_y: i32,
-    width: i32,
-    height: i32,
-) {
+pub fn update_overlay(update: OverlayUpdate) {
+    let OverlayUpdate {
+        url,
+        referer,
+        title,
+        format,
+        site,
+        duration,
+        qualities,
+        poster,
+        x,
+        y,
+        w,
+        h,
+        dpr,
+    } = update;
+
+    // The extension reports the video rect in CSS pixels. Win32 (and this
+    // process, which is per-monitor DPI aware) works in device pixels, so on a
+    // scaled display every coordinate must be multiplied by the device pixel
+    // ratio before the geometry checks. Without this the rect missed the
+    // browser window and the panel could never appear.
+    let scale = if dpr.is_finite() && (0.5..=4.0).contains(&dpr) {
+        dpr
+    } else {
+        1.0
+    };
+    let screen_x = (x as f32 * scale).round() as i32;
+    let screen_y = (y as f32 * scale).round() as i32;
+    let width = (w as f32 * scale).round() as i32;
+    let height = (h as f32 * scale).round() as i32;
     // Never show the button for an empty URL or nonsense geometry.
     if url.trim().is_empty() || !geometry_ok(screen_x, screen_y, width, height) {
         crate::logfile::log(
@@ -396,32 +589,57 @@ pub fn update_overlay(
     let was_visible = st.visible.load(Ordering::Relaxed);
     // Derive a friendly title from the URL if none was supplied.
     let title = if title.trim().is_empty() {
-        url.rsplit('/').next().unwrap_or(url).split('?').next().unwrap_or(url).to_string()
+        url.rsplit('/').next().unwrap_or(&url).split('?').next().unwrap_or(&url).to_string()
     } else {
-        title.to_string()
+        title
     };
     let video_changed = {
         let mut u = st.url.lock().unwrap();
         let mut r = st.referer.lock().unwrap();
         let mut t = st.title.lock().unwrap();
         let mut f = st.format.lock().unwrap();
-        let changed = *u != url || *r != referer || *t != title || *f != format;
-        *u = url.to_string();
-        *r = referer.to_string();
+        let mut s = st.site.lock().unwrap();
+        let mut d = st.duration.lock().unwrap();
+        let changed = *u != url
+            || *r != referer
+            || *t != title
+            || *f != format
+            || *s != site
+            || *d != duration;
+        *u = url.clone();
+        *r = referer;
         *t = title;
-        *f = format.to_string();
+        *f = format.clone();
+        *s = site;
+        *d = duration;
         changed
     };
     // Ensure at least one selectable entry.
     let mut qualities = qualities;
     if qualities.is_empty() {
-        qualities.push((format.to_uppercase() + " - Original", url.to_string()));
+        qualities.push(QualityRow {
+            label: format.to_uppercase() + " - Original",
+            detail: String::new(),
+            url: url.clone(),
+            kind: "video".into(),
+            height: 0,
+            format: format.clone(),
+            container: String::new(),
+        });
     }
     let qualities_changed = {
         let mut current = st.qualities.lock().unwrap();
         let changed = *current != qualities;
         *current = qualities;
         changed
+    };
+    let poster_changed = match poster {
+        Some(frame) => {
+            let mut current = st.poster.lock().unwrap();
+            *current = Some(Arc::new(frame));
+            true
+        }
+        None => false,
     };
     st.x.store(screen_x, Ordering::Relaxed);
     st.y.store(screen_y, Ordering::Relaxed);
@@ -442,7 +660,7 @@ pub fn update_overlay(
         spawn_overlay_thread();
     } else {
         let hwnd = st.hwnd.load(Ordering::Relaxed) as isize;
-        refresh_window(hwnd, video_changed || qualities_changed);
+        refresh_window(hwnd, video_changed || qualities_changed || poster_changed);
     }
 }
 
@@ -455,7 +673,10 @@ pub fn hide_overlay() {
     st.url.lock().unwrap().clear();
     st.referer.lock().unwrap().clear();
     st.format.lock().unwrap().clear();
+    st.site.lock().unwrap().clear();
+    st.duration.lock().unwrap().clear();
     st.qualities.lock().unwrap().clear();
+    *st.poster.lock().unwrap() = None;
     let hwnd = st.hwnd.load(Ordering::Relaxed) as isize;
     if hwnd != 0 {
         hide_window(hwnd);
@@ -465,7 +686,135 @@ pub fn hide_overlay() {
     }
 }
 
-fn queue_video_download(url: &str, label: &str) {
+/// Turn a page title into a safe file stem (`<>:"/\|?*` removed, dots and
+/// spaces trimmed, length capped so the full name stays under MAX_PATH).
+fn sanitize_file_stem(value: &str) -> String {
+    let mut stem: String = value
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            c if (c as u32) < 0x20 => ' ',
+            c => c,
+        })
+        .collect();
+    stem = stem.split_whitespace().collect::<Vec<_>>().join(" ");
+    let stem = stem.trim_matches(|c: char| c == '.' || c == ' ').to_string();
+    if stem.chars().count() > 110 {
+        stem.chars().take(110).collect::<String>().trim_end().to_string()
+    } else {
+        stem
+    }
+}
+
+/// Container extension for the queued file. HLS media playlists are MPEG-TS
+/// unless the playlist carried `#EXT-X-MAP` (fMP4); naming the file after the
+/// real container keeps the download playable without a remux step.
+fn quality_extension(row: &QualityRow) -> String {
+    if row.kind == "audio" {
+        return "m4a".into();
+    }
+    match row.container.as_str() {
+        "mp4" => return "mp4".into(),
+        "ts" => return "ts".into(),
+        _ => {}
+    }
+    match row.format.to_ascii_lowercase().as_str() {
+        "m3u8" => "ts".into(),
+        "mpd" => "mp4".into(),
+        "webm" | "mkv" | "mov" | "flv" | "avi" | "mp4" => row.format.to_ascii_lowercase(),
+        "mp3" | "m4a" | "aac" | "ogg" | "opus" | "wav" | "flac" => row.format.to_ascii_lowercase(),
+        _ => "mp4".into(),
+    }
+}
+
+/// Short quality tag used inside the file name ("1080p", "Audio").
+fn quality_short_label(row: &QualityRow) -> String {
+    if row.height > 0 {
+        return format!("{}p", row.height);
+    }
+    if row.kind == "audio" {
+        return "Audio".into();
+    }
+        let m = row
+        .label
+        .split(|c: char| !(c.is_ascii_digit() || c == 'x' || c == 'X'))
+        .find(|part| part.contains('x') || part.contains('X'));
+    if let Some(part) = m {
+        if let Some((_, h)) = part.split_once(|c: char| c == 'x' || c == 'X') {
+            if let Ok(height) = h.parse::<i32>() {
+                if height > 0 {
+                    return format!("{height}p");
+                }
+            }
+        }
+    }
+    sanitize_file_stem(&row.label)
+}
+
+/// Minimal standard base64 decoder (the extension sends the preview frame as a
+/// `data:image/jpeg;base64,...` URL; no crate dependency is needed for this).
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buffer: u32 = 0;
+    let mut bits: u32 = 0;
+    for byte in input.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xFF) as u8);
+            buffer &= (1u32 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Decode the preview JPEG/PNG and scale it into the header thumbnail box.
+fn decode_poster(data_url: &str) -> Option<Poster> {
+    let payload = data_url.split_once(',')?.1;
+    let bytes = base64_decode(payload)?;
+    if bytes.len() < 64 {
+        return None;
+    }
+    let image = image::load_from_memory(&bytes).ok()?;
+    let rgba = image.to_rgba8();
+    let (src_w, src_h) = rgba.dimensions();
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let scale = (POSTER_W as f32 / src_w as f32)
+        .min(POSTER_H as f32 / src_h as f32)
+        .min(1.0);
+    let width = ((src_w as f32 * scale).round() as u32).max(1);
+    let height = ((src_h as f32 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(&rgba, width, height, image::imageops::FilterType::Triangle);
+    let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+    for pixel in resized.pixels() {
+        // GDI 32-bpp BI_RGB expects BGRA, top-down (negative DIB height).
+        bgra.push(pixel[2]);
+        bgra.push(pixel[1]);
+        bgra.push(pixel[0]);
+        bgra.push(255);
+    }
+    Some(Poster { width, height, bgra })
+}
+
+fn queue_video_download(row: &QualityRow) {
+    let label = if row.label.is_empty() {
+        row.url.clone()
+    } else {
+        row.label.clone()
+    };
     let pending = crate::state::state_dir().join("pending");
     if let Err(error) = std::fs::create_dir_all(&pending) {
         crate::logfile::log(
@@ -485,8 +834,39 @@ fn queue_video_download(url: &str, label: &str) {
             return;
         }
     };
-    let referer = state().referer.lock().unwrap().clone();
-    let payload = serde_json::json!({"url": url, "referer": referer}).to_string();
+    let st = state();
+    let referer = st.referer.lock().unwrap().clone();
+    let title = st.title.lock().unwrap().clone();
+    let mut stem = sanitize_file_stem(&title);
+    if stem.is_empty() {
+        stem = sanitize_file_stem(
+            row.url
+                .rsplit('/')
+                .next()
+                .unwrap_or("video")
+                .split('?')
+                .next()
+                .unwrap_or("video"),
+        );
+    }
+    if stem.is_empty() {
+        stem = "video".into();
+    }
+    let quality = quality_short_label(row);
+    let extension = quality_extension(row);
+    let filename = if quality.is_empty() {
+        format!("{stem}.{extension}")
+    } else {
+        format!("{stem} ({quality}).{extension}")
+    };
+    // The GUI honours `filename` when it creates the download, so the saved
+    // file is a video name, not "index.m3u8" or "master".
+    let payload = serde_json::json!({
+        "url": row.url,
+        "referer": referer,
+        "filename": filename,
+    })
+    .to_string();
     let path = pending.join(format!("{stamp}.json"));
     if let Err(error) = std::fs::write(&path, payload) {
         crate::logfile::log(
@@ -495,7 +875,7 @@ fn queue_video_download(url: &str, label: &str) {
         );
         return;
     }
-    crate::logfile::log("OVERLAY", &format!("queued: {label}"));
+    crate::logfile::log("OVERLAY", &format!("queued: {label} -> {filename}"));
 }
 
 /// Called periodically by the GUI while it is alive. Hides the button as
@@ -550,17 +930,69 @@ pub fn poll_file() {
                         let y = v.get("y").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
                         let w = v.get("w").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
                         let h = v.get("h").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                        let dpr = v
+                            .get("dpr")
+                            .and_then(|n| n.as_f64())
+                            .map(|d| d as f32)
+                            .unwrap_or(1.0);
                         let mut qualities = Vec::new();
                         if let Some(qs) = v.get("qualities").and_then(|q| q.as_array()) {
                             for q in qs {
                                 let label = q.get("label").and_then(|s| s.as_str()).unwrap_or("");
                                 let u = q.get("url").and_then(|s| s.as_str()).unwrap_or("");
-                                if !u.is_empty() {
-                                    qualities.push((label.to_string(), u.to_string()));
+                                if u.is_empty() {
+                                    continue;
                                 }
+                                qualities.push(QualityRow {
+                                    label: label.to_string(),
+                                    detail: q
+                                        .get("detail")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    url: u.to_string(),
+                                    kind: q
+                                        .get("kind")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("video")
+                                        .to_string(),
+                                    height: q.get("height").and_then(|n| n.as_i64()).unwrap_or(0)
+                                        as i32,
+                                    format: q
+                                        .get("format")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    container: q
+                                        .get("container")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                });
                             }
                         }
-                        update_overlay(url, referer, title, format, qualities, x, y, w, h);
+                        let site = v.get("site").and_then(|s| s.as_str()).unwrap_or("");
+                        let duration = v.get("duration").and_then(|s| s.as_str()).unwrap_or("");
+                        let poster = v
+                            .get("poster")
+                            .and_then(|s| s.as_str())
+                            .filter(|data| data.starts_with("data:image/"))
+                            .and_then(decode_poster);
+                        update_overlay(OverlayUpdate {
+                            url: url.to_string(),
+                            referer: referer.to_string(),
+                            title: title.to_string(),
+                            format: format.to_string(),
+                            site: site.to_string(),
+                            duration: duration.to_string(),
+                            qualities,
+                            poster,
+                            x,
+                            y,
+                            w,
+                            h,
+                            dpr,
+                        });
                     }
                 }
             } else {
@@ -719,7 +1151,7 @@ fn reposition_window(hwnd: isize, force: bool) {
 
     let menu_open = st.menu_open.load(Ordering::Relaxed);
     let height = if menu_open {
-        BTN_H + MENU_HEADER_H + MENU_ITEM_H * st.qualities.lock().unwrap().len().min(8) as i32
+        BTN_H + MENU_HEADER_H + MENU_ITEM_H * st.qualities.lock().unwrap().len().min(MAX_MENU_ITEMS) as i32
     } else {
         BTN_H
     };
@@ -786,7 +1218,7 @@ unsafe extern "system" fn overlay_wndproc(
             let packed = lparam as u32;
             let y = ((packed >> 16) as u16 as i16) as i32;
             let menu_open = st.menu_open.load(Ordering::Relaxed);
-            let item_count = st.qualities.lock().unwrap().len().min(8) as i32;
+            let item_count = st.qualities.lock().unwrap().len().min(MAX_MENU_ITEMS) as i32;
             let hovered_item = if menu_open && y >= BTN_H + MENU_HEADER_H {
                 (y - BTN_H - MENU_HEADER_H) / MENU_ITEM_H
             } else {
@@ -838,8 +1270,8 @@ unsafe extern "system" fn overlay_wndproc(
                 if y >= BTN_H + MENU_HEADER_H {
                     let index = (y - BTN_H - MENU_HEADER_H) / MENU_ITEM_H;
                     let selected = st.qualities.lock().unwrap().get(index as usize).cloned();
-                    if let Some((label, url)) = selected {
-                        queue_video_download(&url, &label);
+                    if let Some(row) = selected {
+                        queue_video_download(&row);
                         st.menu_open.store(false, Ordering::Relaxed);
                         HOVERED_MENU_ITEM.store(-1, Ordering::Relaxed);
                         reposition_window(hwnd, true);
@@ -863,6 +1295,132 @@ unsafe extern "system" fn overlay_wndproc(
     }
 }
 
+/// Remove the "M3U8 - " style prefix the extension puts in front of a quality
+/// label; the panel already shows the container in the detail column.
+fn strip_label_prefix(label: &str) -> String {
+    label
+        .split_once(" - ")
+        .map(|(_, rest)| rest)
+        .unwrap_or(label)
+        .trim()
+        .to_string()
+}
+
+fn quality_title(row: &QualityRow) -> String {
+    if row.kind == "audio" {
+        let short = strip_label_prefix(&row.label);
+        if short.is_empty() || short.eq_ignore_ascii_case("audio") {
+            return "Audio only".into();
+        }
+        return format!("Audio · {short}");
+    }
+    if row.height > 0 {
+        return format!("{}p", row.height);
+    }
+    let short = strip_label_prefix(&row.label);
+    if short.is_empty() {
+        "Original".into()
+    } else {
+        short
+    }
+}
+
+fn quality_detail(row: &QualityRow) -> String {
+    if !row.detail.is_empty() {
+        return row.detail.clone();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if !row.format.is_empty() {
+        parts.push(row.format.to_uppercase());
+    }
+    if row.kind == "audio" {
+        parts.push("audio track".into());
+    }
+    parts.join(" · ")
+}
+
+fn quality_badge(row: &QualityRow) -> (String, u32) {
+    if row.kind == "audio" {
+        return ("A".into(), COLOR_BADGE_AUDIO);
+    }
+    match row.height {
+        h if h >= 2160 => ("4K".into(), COLOR_BADGE_4K),
+        h if h >= 1080 => ("FHD".into(), COLOR_BADGE_FHD),
+        h if h >= 720 => ("HD".into(), COLOR_BADGE_HD),
+        h if h > 0 => ("SD".into(), COLOR_BADGE_SD),
+        _ => ("VID".into(), COLOR_BADGE_SD),
+    }
+}
+
+fn draw_text(hdc: isize, text: &str, mut rect: RECT, color: u32, flags: u32, bold: bool) {
+    if text.is_empty() {
+        return;
+    }
+    unsafe {
+        let font = ui_font(bold);
+        let old_font = if font != 0 { SelectObject(hdc, font) } else { 0 };
+        SetBkMode(hdc, TRANSPARENT_BK);
+        SetTextColor(hdc, color);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        DrawTextW(hdc, wide.as_ptr(), wide.len() as i32, &mut rect, flags);
+        if old_font != 0 {
+            SelectObject(hdc, old_font);
+        }
+    }
+}
+
+/// Paint the decoded preview frame into `rect`, preserving its aspect ratio.
+fn draw_poster(hdc: isize, poster: &Poster, rect: &RECT) {
+    if poster.width == 0 || poster.height == 0 || poster.bgra.is_empty() {
+        return;
+    }
+    let box_w = rect.right - rect.left;
+    let box_h = rect.bottom - rect.top;
+    if box_w <= 0 || box_h <= 0 {
+        return;
+    }
+    let scale = (box_w as f32 / poster.width as f32)
+        .min(box_h as f32 / poster.height as f32);
+    let width = ((poster.width as f32 * scale).round() as i32).max(1).min(box_w);
+    let height = ((poster.height as f32 * scale).round() as i32).max(1).min(box_h);
+    let x = rect.left + (box_w - width) / 2;
+    let y = rect.top + (box_h - height) / 2;
+    let info = BITMAPINFO {
+        bmi_header: BITMAPINFOHEADER {
+            bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            bi_width: poster.width as i32,
+            // Negative height = top-down rows, matching the decoded BGRA data.
+            bi_height: -(poster.height as i32),
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: BI_RGB,
+            bi_size_image: poster.width * poster.height * 4,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        },
+        bmi_colors: [0],
+    };
+    unsafe {
+        StretchDIBits(
+            hdc,
+            x,
+            y,
+            width,
+            height,
+            0,
+            0,
+            poster.width as i32,
+            poster.height as i32,
+            poster.bgra.as_ptr() as *const core::ffi::c_void,
+            &info,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+    }
+}
+
 fn paint_window(hwnd: isize, st: &OverlayState) {
     unsafe {
         let mut paint: PAINTSTRUCT = std::mem::zeroed();
@@ -872,7 +1430,7 @@ fn paint_window(hwnd: isize, st: &OverlayState) {
         }
 
         let menu_open = st.menu_open.load(Ordering::Relaxed);
-        let qual_count = st.qualities.lock().unwrap().len().min(8) as i32;
+        let qual_count = st.qualities.lock().unwrap().len().min(MAX_MENU_ITEMS) as i32;
         let total_h = if menu_open {
             BTN_H + MENU_HEADER_H + MENU_ITEM_H * qual_count
         } else {
@@ -940,52 +1498,168 @@ fn paint_window(hwnd: isize, st: &OverlayState) {
 
         // Draw dropdown menu if open.
         if menu_open {
-            // Header row with the video title / file name.
-            let header_brush = CreateSolidBrush(0x00E8E8E8);
-            let header_rc = RECT { left: 0, top: BTN_H, right: MENU_W, bottom: BTN_H + MENU_HEADER_H };
+            // Menu background and hairline border.
+            let menu_brush = CreateSolidBrush(COLOR_MENU_FACE);
+            let menu_rc = RECT { left: 0, top: BTN_H, right: MENU_W, bottom: total_h };
+            FillRect(hdc, &menu_rc, menu_brush);
+            DeleteObject(menu_brush);
+
+            // Header: preview frame + title + duration/site.
+            let header_brush = CreateSolidBrush(COLOR_MENU_HEADER);
+            let header_rc = RECT {
+                left: 0,
+                top: BTN_H,
+                right: MENU_W,
+                bottom: BTN_H + MENU_HEADER_H,
+            };
             FillRect(hdc, &header_rc, header_brush);
             DeleteObject(header_brush);
-            let title = st.title.lock().unwrap().clone();
-            if !title.is_empty() {
-                let title_text: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-                SetBkMode(hdc, TRANSPARENT_BK);
-                SetTextColor(hdc, 0x001A1A2E);
-                TextOutW(hdc, 10, BTN_H + 4, title_text.as_ptr(), (title_text.len() - 1) as i32);
-            }
 
-            let menu_brush = CreateSolidBrush(COLOR_MENU_FACE);
-            let hover_brush = CreateSolidBrush(COLOR_MENU_ITEM_HOVER);
-            for i in 0..qual_count {
+            let poster_rc = RECT {
+                left: 10,
+                top: BTN_H + 12,
+                right: 10 + POSTER_W,
+                bottom: BTN_H + 12 + POSTER_H,
+            };
+            let placeholder = CreateSolidBrush(0x00E2E6EA);
+            FillRect(hdc, &poster_rc, placeholder);
+            DeleteObject(placeholder);
+            let poster = st.poster.lock().unwrap().clone();
+            if let Some(frame) = poster.as_ref() {
+                draw_poster(hdc, frame, &poster_rc);
+            }
+            let border = CreateSolidBrush(COLOR_MENU_BORDER);
+            FrameRect(hdc, &poster_rc, border);
+            DeleteObject(border);
+
+            let title = st.title.lock().unwrap().clone();
+            let site = st.site.lock().unwrap().clone();
+            let duration = st.duration.lock().unwrap().clone();
+            let text_left = poster_rc.right + 12;
+            let title_rect = RECT {
+                left: text_left,
+                top: BTN_H + 10,
+                right: MENU_W - 12,
+                bottom: BTN_H + 52,
+            };
+            draw_text(
+                hdc,
+                &title,
+                title_rect,
+                COLOR_MENU_TEXT,
+                DT_WORDBREAK | DT_NOPREFIX,
+                true,
+            );
+            let meta = [duration, site]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let meta_rect = RECT {
+                left: text_left,
+                top: BTN_H + 56,
+                right: MENU_W - 12,
+                bottom: BTN_H + 78,
+            };
+            draw_text(
+                hdc,
+                &meta,
+                meta_rect,
+                COLOR_MENU_MUTED,
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                false,
+            );
+
+            let quals = st.qualities.lock().unwrap().clone();
+            for i in 0..qual_count as usize {
+                let Some(row) = quals.get(i) else { break };
+                let top = BTN_H + MENU_HEADER_H + i as i32 * MENU_ITEM_H;
                 let item_rc = RECT {
                     left: 0,
-                    top: BTN_H + MENU_HEADER_H + i * MENU_ITEM_H,
+                    top,
                     right: MENU_W,
-                    bottom: BTN_H + MENU_HEADER_H + (i + 1) * MENU_ITEM_H,
+                    bottom: top + MENU_ITEM_H,
                 };
-                let brush = if HOVERED_MENU_ITEM.load(Ordering::Relaxed) == i {
-                    hover_brush
+                let hovered = HOVERED_MENU_ITEM.load(Ordering::Relaxed) == i as i32;
+                let row_color = if hovered {
+                    COLOR_MENU_ITEM_HOVER
+                } else if i % 2 == 0 {
+                    COLOR_MENU_FACE
                 } else {
-                    menu_brush
+                    COLOR_MENU_ROW_ALT
                 };
-                FillRect(hdc, &item_rc, brush);
-            }
-            DeleteObject(menu_brush);
-            DeleteObject(hover_brush);
+                let row_brush = CreateSolidBrush(row_color);
+                FillRect(hdc, &item_rc, row_brush);
+                DeleteObject(row_brush);
 
-            let quals = st.qualities.lock().unwrap();
-            for (i, (label, _)) in quals.iter().take(8).enumerate() {
-                let y = BTN_H + MENU_HEADER_H + i as i32 * MENU_ITEM_H;
-                let item_text: Vec<u16> =
-                    label.encode_utf16().chain(std::iter::once(0)).collect();
-                SetBkMode(hdc, TRANSPARENT_BK);
-                let color = if HOVERED_MENU_ITEM.load(Ordering::Relaxed) == i as i32 {
-                    COLOR_BTN_TEXT
-                } else {
-                    0x001A1A2E
+                if !hovered && i + 1 < qual_count as usize {
+                    let separator = CreateSolidBrush(COLOR_MENU_BORDER);
+                    let line = RECT {
+                        left: 12,
+                        top: item_rc.bottom - 1,
+                        right: MENU_W - 12,
+                        bottom: item_rc.bottom,
+                    };
+                    FillRect(hdc, &line, separator);
+                    DeleteObject(separator);
+                }
+
+                // Quality badge (4K / FHD / HD / SD / A).
+                let (badge, badge_color) = quality_badge(row);
+                let badge_rc = RECT {
+                    left: 12,
+                    top: top + (MENU_ITEM_H - 18) / 2,
+                    right: 12 + 36,
+                    bottom: top + (MENU_ITEM_H - 18) / 2 + 18,
                 };
-                SetTextColor(hdc, color);
-                TextOutW(hdc, 10, y + (MENU_ITEM_H - 14) / 2, item_text.as_ptr(), (item_text.len() - 1) as i32);
+                let badge_brush = CreateSolidBrush(badge_color);
+                FillRect(hdc, &badge_rc, badge_brush);
+                DeleteObject(badge_brush);
+                draw_text(
+                    hdc,
+                    &badge,
+                    badge_rc,
+                    COLOR_BTN_TEXT,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    true,
+                );
+
+                let primary = quality_title(row);
+                let primary_rect = RECT {
+                    left: 56,
+                    top,
+                    right: 210,
+                    bottom: top + MENU_ITEM_H,
+                };
+                draw_text(
+                    hdc,
+                    &primary,
+                    primary_rect,
+                    if hovered { COLOR_BTN_TEXT } else { COLOR_MENU_TEXT },
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    true,
+                );
+                let secondary = quality_detail(row);
+                let secondary_rect = RECT {
+                    left: 200,
+                    top,
+                    right: MENU_W - 12,
+                    bottom: top + MENU_ITEM_H,
+                };
+                draw_text(
+                    hdc,
+                    &secondary,
+                    secondary_rect,
+                    if hovered { COLOR_BTN_TEXT } else { COLOR_MENU_MUTED },
+                    DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    false,
+                );
             }
+
+            let border = CreateSolidBrush(COLOR_MENU_BORDER);
+            let outline = RECT { left: 0, top: BTN_H, right: MENU_W, bottom: total_h };
+            FrameRect(hdc, &outline, border);
+            DeleteObject(border);
         }
 
         EndPaint(hwnd, &paint);

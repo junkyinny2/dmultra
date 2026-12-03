@@ -961,6 +961,9 @@ struct AddUrlDialogState {
     auto_started: bool,
     url: String,
     referer: Option<String>,
+    /// File name suggested by the video overlay (e.g. "Title (1080p).ts");
+    /// used once, then cleared.
+    suggested_filename: Option<String>,
     save_as: String,
     queue: String,
     description: String,
@@ -1114,7 +1117,7 @@ pub struct DmApp {
     clip_probe_tx: mpsc::Sender<String>,
     clip_probe_rx: mpsc::Receiver<String>,
     browser_last_poll: Instant,
-    browser_pending: VecDeque<(String, String)>,
+    browser_pending: VecDeque<(String, String, Option<String>)>,
     browser_last_error: String,
     /// Throttles writing the main window position/size to state.json while
     /// the user drags or resizes the window.
@@ -1286,6 +1289,7 @@ impl DmApp {
         self.add_dialog.save_as = default_dir.to_string_lossy().to_string();
         self.add_dialog.url.clear();
         self.add_dialog.referer = None;
+        self.add_dialog.suggested_filename = None;
         self.add_dialog.description.clear();
         self.add_dialog.queue = default_queue;
         self.add_dialog.connections = connections;
@@ -1374,10 +1378,16 @@ impl DmApp {
         if self.browser_last_poll.elapsed() >= Duration::from_millis(250) {
             self.browser_last_poll = Instant::now();
             match crate::browser::take_pending() {
-                Ok(Some((urls, referer))) => {
+                Ok(Some(capture)) => {
                     self.browser_last_error.clear();
+                    let crate::browser::BrowserCapture {
+                        urls,
+                        referer,
+                        filename,
+                    } = capture;
                     for url in urls {
-                        self.browser_pending.push_back((url, referer.clone()));
+                        self.browser_pending
+                            .push_back((url, referer.clone(), filename.clone()));
                     }
                 }
                 Ok(None) => self.browser_last_error.clear(),
@@ -1395,7 +1405,7 @@ impl DmApp {
         if self.add_dialog.open {
             return;
         }
-        let Some((url, referer)) = self.browser_pending.pop_front() else {
+        let Some((url, referer, filename)) = self.browser_pending.pop_front() else {
             return;
         };
         // A browser click is an explicit "download this" instruction, so the
@@ -1407,6 +1417,7 @@ impl DmApp {
             self.open_add_url();
             self.add_dialog.url = url;
             self.add_dialog.referer = (!referer.trim().is_empty()).then_some(referer);
+            self.add_dialog.suggested_filename = filename;
             self.status_bar = "Browser download link received.".into();
             crate::logfile::log(
                 "BROWSER",
@@ -1417,6 +1428,7 @@ impl DmApp {
         self.prepare_add_url();
         self.add_dialog.url = url;
         self.add_dialog.referer = (!referer.trim().is_empty()).then_some(referer);
+        self.add_dialog.suggested_filename = filename;
         if self.create_download(true) {
             self.status_bar = "Download started from browser.".into();
         } else {
@@ -4267,7 +4279,14 @@ impl DmApp {
         let decoded = percent_encoding::percent_decode_str(&raw_name)
             .decode_utf8_lossy()
             .to_string();
-        let filename = sanitize_filename(&decoded);
+        // The video overlay supplies a proper file name ("<title> (1080p).ts")
+        // because the stream URL is usually "index.m3u8" or "master".
+        let suggested = self.add_dialog.suggested_filename.take().unwrap_or_default();
+        let filename = if suggested.trim().is_empty() {
+            sanitize_filename(&decoded)
+        } else {
+            sanitize_filename(suggested.trim())
+        };
         let save_path = save_dir.join(filename);
 
         let queue = {

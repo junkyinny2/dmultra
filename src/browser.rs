@@ -575,10 +575,58 @@ fn write_overlay_file(msg: &serde_json::Value, action: &str) {
 /// discarded instead of being downloaded en masse when the app starts.
 const PENDING_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Pull the oldest pending browser message. Returns `(urls, referer)`:
-/// `urls` has one entry for single-URL messages or many for batches
-/// ("Grab links" / "Download videos" from the extension).
-pub fn take_pending() -> Result<Option<(Vec<String>, String)>> {
+/// A browser capture ready for the GUI: one or many URLs, the page that
+/// referred them, and an optional file name suggested by the video overlay
+/// panel (so a stream named `index.m3u8` is saved as `<title> (1080p).ts`).
+pub struct BrowserCapture {
+    pub urls: Vec<String>,
+    pub referer: String,
+    pub filename: Option<String>,
+}
+
+/// Parse one pending-queue JSON payload into a capture. Returns `None` for
+/// control messages and payloads with no usable URL.
+fn capture_from_payload(v: &serde_json::Value) -> Option<BrowserCapture> {
+    let referer = v
+        .get("referer")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let filename = v
+        .get("filename")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    // Batch message: {"urls": [...]}
+    if let Some(list) = v.get("urls").and_then(|x| x.as_array()) {
+        let urls: Vec<String> = list
+            .iter()
+            .filter_map(|u| u.as_str())
+            .filter(|u| !u.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !urls.is_empty() {
+            return Some(BrowserCapture {
+                urls,
+                referer,
+                filename,
+            });
+        }
+    }
+    let url = v.get("url").and_then(|x| x.as_str()).unwrap_or("");
+    if url.is_empty() {
+        return None;
+    }
+    Some(BrowserCapture {
+        urls: vec![url.to_string()],
+        referer,
+        filename,
+    })
+}
+
+/// Pull the oldest pending browser message.
+pub fn take_pending() -> Result<Option<BrowserCapture>> {
     let dir = pending_dir();
     if !dir.exists() {
         return Ok(None);
@@ -632,26 +680,8 @@ pub fn take_pending() -> Result<Option<(Vec<String>, String)>> {
         }
         std::fs::remove_file(&path)
             .with_context(|| format!("consume browser request {}", path.display()))?;
-        let referer = v
-            .get("referer")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        // Batch message: {"urls": [...]}
-        if let Some(list) = v.get("urls").and_then(|x| x.as_array()) {
-            let urls: Vec<String> = list
-                .iter()
-                .filter_map(|u| u.as_str())
-                .filter(|u| !u.is_empty())
-                .map(str::to_string)
-                .collect();
-            if !urls.is_empty() {
-                return Ok(Some((urls, referer)));
-            }
-        }
-        let url = v.get("url").and_then(|x| x.as_str()).unwrap_or("");
-        if !url.is_empty() {
-            return Ok(Some((vec![url.to_string()], referer)));
+        if let Some(capture) = capture_from_payload(&v) {
+            return Ok(Some(capture));
         }
     }
     Ok(None)
@@ -2110,7 +2140,7 @@ const SWP_FRAMECHANGED: u32 = 0x0020;
 #[cfg(test)]
 mod tests {
     use super::wakeup::needs_taskbar_refresh;
-    use super::{is_pending_queue_name, manifest_firefox_json, manifest_json};
+    use super::{capture_from_payload, is_pending_queue_name, manifest_firefox_json, manifest_json};
 
     #[test]
     fn generated_extension_manifests_use_the_application_version() {
@@ -2159,5 +2189,36 @@ mod tests {
         // Idempotent re-parking in the same mode needs no shell notification.
         assert!(!needs_taskbar_refresh(true, true));
         assert!(!needs_taskbar_refresh(false, false));
+    }
+
+    #[test]
+    fn single_capture_keeps_referer_and_overlay_filename() {
+        let payload = serde_json::json!({
+            "url": "https://cdn.test/v1080/index.m3u8",
+            "referer": "https://page.test/watch",
+            "filename": "  My Video (1080p).ts  ",
+        });
+        let capture = capture_from_payload(&payload).expect("capture");
+        assert_eq!(capture.urls, vec!["https://cdn.test/v1080/index.m3u8"]);
+        assert_eq!(capture.referer, "https://page.test/watch");
+        assert_eq!(capture.filename.as_deref(), Some("My Video (1080p).ts"));
+    }
+
+    #[test]
+    fn batch_capture_lists_every_url() {
+        let payload = serde_json::json!({
+            "urls": ["https://a.test/1.mp4", "", "https://a.test/2.mp4"],
+            "referer": "https://a.test/",
+        });
+        let capture = capture_from_payload(&payload).expect("capture");
+        assert_eq!(capture.urls, vec!["https://a.test/1.mp4", "https://a.test/2.mp4"]);
+        assert_eq!(capture.filename, None, "batch captures carry no file name");
+    }
+
+    #[test]
+    fn blank_filename_and_missing_url_are_ignored() {
+        let blank = serde_json::json!({"url": "https://a.test/x.mp4", "filename": "   "});
+        assert_eq!(capture_from_payload(&blank).and_then(|c| c.filename), None);
+        assert!(capture_from_payload(&serde_json::json!({"referer": "https://a.test/"})).is_none());
     }
 }

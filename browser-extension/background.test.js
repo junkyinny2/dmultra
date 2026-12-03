@@ -161,3 +161,46 @@ test('detects extensionless media from the response content-type and skips segme
   });
   assert.equal(pageMessages.length, 1);
 });
+
+test('offers every playlist for a tab so all HLS variants are discovered', () => {
+  let requestListener;
+  const pageMessages = [];
+  const chrome = {
+    runtime: {
+      lastError: null,
+      onMessage: { addListener() {} },
+      onInstalled: { addListener() {} },
+      sendNativeMessage(_host, _message, callback) { callback(); },
+    },
+    contextMenus: {
+      onClicked: { addListener() {} },
+      removeAll(callback) { callback(); },
+      create(_menu, callback) { callback(); },
+    },
+    tabs: {
+      sendMessage(_tabId, message) { pageMessages.push(message); },
+      onRemoved: { addListener() {} },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener(listener) { requestListener = listener; } },
+      onResponseStarted: { addListener() {} },
+    },
+  };
+
+  vm.runInNewContext(source, { chrome, console, Map, Set });
+  assert.equal(typeof requestListener, 'function', 'request sniffer is registered');
+
+  // A player usually requests a variant playlist first and the master playlist
+  // (same priority) second. Both must reach the content script, otherwise the
+  // quality list only ever shows that single variant. This was the "the
+  // dropdown is missing options" bug.
+  requestListener({ tabId: 3, url: 'https://cdn.test/chunklist.m3u8' });
+  requestListener({ tabId: 3, url: 'https://cdn.test/master.m3u8' });
+  requestListener({ tabId: 3, url: 'https://cdn.test/chunklist.m3u8' });
+
+  const urls = Array.from(pageMessages, (m) => m.url);
+  assert.deepEqual(urls, [
+    'https://cdn.test/chunklist.m3u8',
+    'https://cdn.test/master.m3u8',
+  ]);
+});
