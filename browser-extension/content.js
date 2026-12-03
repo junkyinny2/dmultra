@@ -83,10 +83,49 @@ function isDownloadLink(anchor, url) {
 }
 
 function forward(url, filename) {
-  try { chrome.runtime.sendMessage({ url, referer: location.href, filename: filename || '' }); } catch(e) {}
+  // Queue the link through the overlay panel so the user picks quality/format,
+  // instead of auto-downloading. The panel's row click writes a pending file
+  // with the suggested filename, which the GUI then downloads (or opens File Info).
+  try {
+    chrome.runtime.sendMessage({
+      action: 'videoOverlay',
+      url,
+      referer: location.href,
+      title: document.title || '',
+      format: fmtFromUrl(url) || 'video',
+      // Use the click location as a rough rect so the panel appears near the cursor
+      x: 0, y: 0, w: 320, h: 180,
+      dpr: window.devicePixelRatio || 1,
+      qualities: [{ label: 'Auto', detail: '', url, kind: 'video', height: 0, bandwidth: 0, size: 0, format: '', container: '' }],
+    });
+  } catch(e) {}
 }
 function forwardBatch(urls) {
-  try { chrome.runtime.sendMessage({ urls, referer: location.href }); } catch(e) {}
+  // For batch grabs, open the panel with all URLs as "Auto" rows.
+  // The user can then pick one. This mirrors the "Download videos" context menu.
+  try {
+    const qualities = urls.slice(0, 14).map((u) => ({
+      label: 'Auto',
+      detail: '',
+      url: u,
+      kind: 'video',
+      height: 0,
+      bandwidth: 0,
+      size: 0,
+      format: '',
+      container: '',
+    }));
+    chrome.runtime.sendMessage({
+      action: 'videoOverlay',
+      url: qualities[0]?.url || '',
+      referer: location.href,
+      title: document.title || '',
+      format: 'video',
+      x: 0, y: 0, w: 320, h: 180,
+      dpr: window.devicePixelRatio || 1,
+      qualities,
+    });
+  } catch(e) {}
 }
 
 // Click interception for downloadable links.
@@ -305,6 +344,11 @@ function applyManifestRows(url, rows) {
       container: row.container || '',
     });
   }
+  // Manifest variants are high-value - push them to the panel immediately
+  // instead of waiting for the 1.5s throttle. This ensures the dropdown
+  // updates before the user clicks the pill.
+  lastScanTime = 0;
+  scheduleOverlayUpdate();
 }
 async function parseHLS(url) {
   if (hlsParsing.has(url)) return;
