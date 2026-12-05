@@ -35,6 +35,7 @@ rfd = "0.15"
 miniz_oxide = "0.8"
 tray-icon = "0.7"
 image = "0.25"
+aes = "0.8"
 
 [build-dependencies]
 winres = "0.1"

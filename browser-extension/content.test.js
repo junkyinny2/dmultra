@@ -57,7 +57,12 @@ function createClickHarness({ documentElement = {}, videos = [] } = {}) {
     window,
     chrome: {
       runtime: {
-        sendMessage: (message) => sent.push(message),
+        sendMessage: (message) => {
+          // The content script's dmDebug channel fires at load time (and from
+          // every overlay refresh). Tests assert on the overlay/parse protocol,
+          // so debug pings are not recorded here.
+          if (message && message.action !== 'dmDebug') sent.push(message);
+        },
         onMessage: { addListener() {} },
       },
     },

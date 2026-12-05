@@ -140,11 +140,17 @@ mod reg {
     }
 }
 
-const NM_REGISTRY_PATHS: [&str; 4] = [
+const NM_REGISTRY_PATHS: [&str; 5] = [
     r"Software\Google\Chrome\NativeMessagingHosts",
     r"Software\Chromium\NativeMessagingHosts",
     r"Software\Microsoft\Edge\NativeMessagingHosts",
-    r"Software\Mozilla\NativeMessaging\Hosts",
+    // Firefox reads HKCU\Software\Mozilla\NativeMessagingHosts\<name>
+    // (one segment); the old "NativeMessaging\Hosts" split was never read.
+    r"Software\Mozilla\NativeMessagingHosts",
+    // Firefox forks (Waterfox, etc.) use a vendor-specific key. Waterfox reads
+    // its own "Waterfox" tree, not Mozilla's, so the add-on could not reach the
+    // host while the manifest was registered only under Mozilla.
+    r"Software\Waterfox\NativeMessagingHosts",
 ];
 
 // ---------------------------------------------------------------------------

@@ -132,6 +132,26 @@ fn main() {
         // treats numeric queue files as downloads, so it can never consume
         // this control file as a download request.
         let action = msg.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        if action == "dmDebug" {
+            // Extension diagnostic: append the message to a debug log so the
+            // content-script state (video rect, detected URLs, resource-timing
+            // count, visibility) can be inspected from the outside.
+            let dir = pending_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("dm-debug.log"))
+            {
+                let text = msg.get("msg").and_then(|v| v.as_str()).unwrap_or("");
+                let _ = writeln!(f, "{text}");
+            }
+            let reply = br#"{"ok":true}"#;
+            let _ = stdout.write_all(&(reply.len() as u32).to_le_bytes());
+            let _ = stdout.write_all(reply);
+            let _ = stdout.flush();
+            continue;
+        }
         if action == "videoOverlay" || action == "videoOverlayHide" {
             let dir = pending_dir();
             let _ = std::fs::create_dir_all(&dir);

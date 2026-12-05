@@ -4,6 +4,33 @@
 const EXT_RE = /\.(3gp|7z|aac|ace|aif|apk|arj|asf|avi|bin|bz2|doc|docx|exe|flv|gz|gzip|img|iso|lzh|m4a|m4v|mkv|mov|mp3|mp4|mpa|mpe|mpeg|mpg|msi|msu|ogg|ogv|pdf|plj|pps|ppt|qt|ra|rar|rm|rmvb|sea|sit|sitx|tar|tif|tiff|wav|webm|wma|wmv|z|zip|r0\d?|r1\d?)(\?|#|$)/i;
 const MEDIA_RE = /\.(m3u8|mpd|mp4|webm|mkv|flv|mp3|m4a|ts|mpg|mpeg|wmv|wav|ogg|aac|opus|mov|avi)(\?|#|$)/i;
 
+const __dmDbg = (function () {
+  let last = 0;
+  return function (s, force) {
+    const now = Date.now();
+    if (!force && now - last < 2500) return;
+    last = now;
+    try { chrome.runtime.sendMessage({ action: 'dmDebug', msg: String(s) }); } catch (e) {}
+  };
+})();
+function dmDebugState() {
+  let r = null;
+  try { r = getVideoRect(); } catch (e) {}
+  let resp = -1;
+  try {
+    resp = performance.getEntriesByType('resource').filter(function (e) {
+      return /\.(m3u8|mpd)(\?|#|$)/i.test((e && e.name) || '');
+    }).length;
+  } catch (e) {}
+  const dv = detectedVideos.slice(0, 4).map(function (v) {
+    return (v.format || '') + ':' + String(v.url || '').slice(0, 60);
+  }).join(' || ');
+  __dmDbg('t vis=' + document.visibilityState +
+    ' rect=' + (r ? (r.x + ',' + r.y + ' ' + r.w + 'x' + r.h) : 'null') +
+    ' nvids=' + detectedVideos.length + ' resp=' + resp + ' dv=' + dv);
+}
+__dmDbg('!start ' + location.href, true);
+
 // ---------------------------------------------------------------------------
 // Human-readable metadata shared by the overlay menu rows (quality, bitrate,
 // size) - the same information IDM/Video DownloadHelper print next to each
@@ -249,7 +276,7 @@ function bestPlayingVideo() {
   let bestArea = 0;
   try {
     document.querySelectorAll('video').forEach((el) => {
-      if (el.paused || el.ended || el.readyState < 2) return;
+      if (el.readyState < 2) return;
       const r = el.getBoundingClientRect();
       const left = Math.max(r.left, 0);
       const top = Math.max(r.top, 0);
@@ -500,7 +527,7 @@ async function parseDASH(url) {
 function getVideoRect() {
   let best = null, bestArea = 0;
   document.querySelectorAll('video').forEach((el) => {
-    if (el.paused || el.ended || el.readyState < 2) return;
+    if (el.readyState < 2) return;
     const r = el.getBoundingClientRect();
     // Only the part inside the viewport counts as "on screen".
     const left = Math.max(r.left, 0);
@@ -611,6 +638,7 @@ function capturePoster() {
 }
 
 function sendOverlayUpdateNow() {
+  dmDebugState();
   lastScanTime = Date.now();
   // Only a *visible* page may drive the overlay. We deliberately do NOT test
   // document.hasFocus(): focus is on the address bar / DevTools / a sibling
@@ -697,6 +725,19 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 // Layer 2: DOM scan — throttled.
 function scanForVideo() {
+  // Capture MSE/blob players (xHamster, YouTube, etc.) whose <video> src is a
+  // blob: URL and whose playlist fetch cannot be hooked from an isolated content
+  // script: read the HLS/DASH playlist URLs the page actually fetched from the
+  // Resource Timing API.
+  try {
+    performance.getEntriesByType('resource').forEach((e) => {
+      const u = (e && e.name) || '';
+      if (!/\.(m3u8|mpd)(\?|#|$)/i.test(u)) return;
+      const f = fmtFromUrl(u);
+      if (f === 'm3u8' || f === 'mpd') requestManifest(u);
+      else addVideo(u, f, '');
+    });
+  } catch (e) {}
   document.querySelectorAll('video, object, embed').forEach((el) => {
     const src = el.currentSrc || el.src || el.getAttribute('src') || '';
     if (/^https?:/i.test(src) && MEDIA_RE.test(src)) {
@@ -786,8 +827,8 @@ document.addEventListener('play', () => { setTimeout(scanForVideo, 200); }, true
 // The button belongs to a *playing* video only. Pausing, ending, hiding
 // the tab or leaving the page removes it immediately.
 const hideOnStop = () => setTimeout(sendOverlayHide, 0);
-document.addEventListener('pause', hideOnStop, true);
-document.addEventListener('ended', hideOnStop, true);
+// pause no longer hides the overlay (show on loaded videos)
+// ended no longer hides the overlay
 document.addEventListener('emptied', hideOnStop, true);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') scanForVideo();

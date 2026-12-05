@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-02 22:53 - v0.086: service-worker manifest parsing (full quality lists), 12 panel rows, pill/menu polish, tested file names; ext 17/17 rust 45/45; live probe green; deployed + zipped [git d18581b master, dirty=0, VERSION 0.086]
+Last checkpoint: 2026-12-04 20:14 - v0.089: HLS AES-128 segments, DASH rewrite, tray-safe overlay poller, MSE/blob detection, auto-FFmpeg mux, Firefox NM paths; rust 59/59 ext 17/17; deployed + zipped [git 75e6be6 master, dirty=0, VERSION 0.089]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -262,6 +262,8 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-04 20:14 | git 75e6be6 master dirty=0 | v0.089: HLS AES-128 segments, DASH rewrite, tray-safe overlay poller, MSE/blob detection, auto-FFmpeg mux, Firefox NM paths; rust 59/59 ext 17/17; deployed + zipped
+- 2026-12-03 08:02 | git b1de768 master dirty=0 | v0.088: fixed background.js forwarding overlay heartbeats as auto-downloads; overlay now shows full quality list, waits for row click; ext 17/17 rust 45/45
 - 2026-12-02 22:53 | git d18581b master dirty=0 | v0.086: service-worker manifest parsing (full quality lists), 12 panel rows, pill/menu polish, tested file names; ext 17/17 rust 45/45; live probe green; deployed + zipped
 - 2026-12-02 20:35 | git 3b6f727 master dirty=0 | v0.085: VDH-style video panel with preview frame, per-quality rows, HLS audio tracks and human file names; ext 14/14 rust 38/38; deployed + zipped
 - 2026-12-02 15:28 | git 31fdd4a master dirty=0 | v0.084: labelled Download this video panel visible over videos; extension content-type sniffing (MSE/blob/YouTube); overlay poll_file parses changed heartbeat only; ext 10/10 rust 35/35; deployed, tagged, zipped
@@ -280,8 +282,6 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
 - 2026-11-19 10:44 | git 0a3764a master dirty=2 | checkpoint.ps1 now resolves the derived extension version
 - 2026-11-19 10:36 | git de04574 master dirty=2 | post-release bookkeeping: publish and browser-integration reinstall recorded
 - 2026-11-19 10:26 | git 385cc3a master dirty=8 | v0.075: extension observer attach + resolution labels + 2s overlay heartbeat; EXT_VERSION from CARGO_PKG_VERSION (D-014 closed); v0.074 committed, tagged and zipped
-- 2026-11-18 11:18 | git dff3be5 detached dirty=23 | memory system built: PROJECT_STATUS/TASKS/DECISIONS/CHANGELOG + checkpoint.ps1; git worktree pointer repaired
-- 2026-11-18 | git dff3be5 (detached, v0.073) | 18 paths dirty | persistent memory system created: PROJECT_STATUS.md, TASKS.md, DECISIONS.md, CHANGELOG.md, checkpoint.ps1; git worktree pointer repaired
 <!-- CHECKPOINT:END -->
 
 

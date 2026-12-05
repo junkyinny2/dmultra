@@ -2696,10 +2696,11 @@ impl eframe::App for DmApp {
         // host. The overlay module owns the Win32 button thread and does the
         // parsing itself (changed file only, so an identical payload is not
         // re-applied every frame and stale heartbeats hide the button).
-        #[cfg(windows)]
-        if !dragging {
-            crate::overlay::poll_file();
-        }
+        // Video overlay heartbeat polling runs on a dedicated background
+        // thread started in `run()` (`overlay::spawn_poller`), not here: when
+        // the main window is minimized to the system tray eframe stops
+        // scheduling frames, which used to stop the poll and make the floating
+        // button disappear over a still-playing video.
 
         // -------------------------------------------------------------------
         // 1. Menu Bar (Tasks, File, Downloads, View, Help)
@@ -5777,6 +5778,12 @@ pub fn launch(manager: Arc<Manager>, start_hidden: bool) -> Result<()> {
     // Browser clicks must be picked up even while the window is minimized:
     // the watcher nudges the (otherwise idle) event loop. See browser.rs.
     crate::browser::spawn_pending_waker();
+    // The video overlay must keep following the browser heartbeat even when
+    // the main window is minimized to the tray (eframe stops scheduling frames
+    // for a parked/hidden window). This thread is started once, up front,
+    // independent of the frame loop.
+    #[cfg(windows)]
+    crate::overlay::spawn_poller();
     eframe::run_native(&title, options, Box::new(move |_cc| Box::new(app)))
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }

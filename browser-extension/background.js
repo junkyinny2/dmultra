@@ -507,3 +507,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     requestFromPage('grabVideos', tab);
   }
 });
+
+// DM Ultra debug channel: forward content-script diagnostics to the native host.
+chrome.runtime.onMessage.addListener((m) => {
+  if (m && m.action === 'dmDebug') { send(m); }
+});
