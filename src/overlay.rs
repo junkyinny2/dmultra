@@ -99,6 +99,8 @@ pub struct OverlayState {
     pub shutdown: AtomicBool,
     /// Time of the last fresh video update from the extension.
     last_feed: Mutex<Option<Instant>>,
+    /// When a `videoOverlayHide` was received but not acted on yet (debounce).
+    pending_hide: Mutex<Option<Instant>>,
     /// Whether the native window is currently shown.
     shown: AtomicBool,
     /// Last geometry pushed to the window (avoids needless repaints).
@@ -128,6 +130,7 @@ impl Default for OverlayState {
             hwnd: AtomicI32::new(0),
             shutdown: AtomicBool::new(false),
             last_feed: Mutex::new(None),
+            pending_hide: Mutex::new(None),
             shown: AtomicBool::new(false),
             last_x: AtomicI32::new(i32::MIN),
             last_y: AtomicI32::new(i32::MIN),
@@ -160,6 +163,10 @@ const MIN_VIDEO_W: i32 = 160;
 const MIN_VIDEO_H: i32 = 90;
 /// Hide when no heartbeat arrived for this long (extension sends every ~2 s).
 const STALE_AFTER: Duration = Duration::from_millis(6000);
+/// A `videoOverlayHide` is only honoured after this grace, so a hide that races
+/// with the next show does not make the panel blink (pages with many autoplaying
+/// previews and separate audio frames send hide/show pairs close together).
+const HIDE_GRACE: Duration = Duration::from_millis(700);
 /// How often the overlay thread re-checks freshness and the foreground app.
 const TIMER_MS: u32 = 250;
 
@@ -242,7 +249,11 @@ extern "system" {
     fn ScreenToClient(hwnd: isize, lp_point: *mut POINT) -> i32;
 
     fn GetForegroundWindow() -> isize;
+    fn WindowFromPoint(pt: POINT) -> isize;
+    fn IsWindowVisible(hwnd: isize) -> i32;
+    fn EnumWindows(lp_enum_func: extern "system" fn(isize, isize) -> i32, l_param: isize) -> i32;
     fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+    fn GetClassNameW(hwnd: isize, lp_class_name: *mut u16, n_max_count: i32) -> i32;
     fn GetWindowRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
     fn IsIconic(hwnd: isize) -> i32;
     fn MonitorFromRect(lprc: *const RECT, dw_flags: u32) -> isize;
@@ -649,6 +660,11 @@ pub fn update_overlay(update: OverlayUpdate) {
     st.w.store(width, Ordering::Relaxed);
     st.h.store(height, Ordering::Relaxed);
     st.visible.store(true, Ordering::Relaxed);
+    // A fresh show cancels any pending hide, so a hide/show pair sent close
+    // together keeps the panel visible instead of making it blink.
+    if let Ok(mut g) = st.pending_hide.lock() {
+        *g = None;
+    }
     *st.last_feed.lock().unwrap() = Some(Instant::now());
     if !was_visible {
         crate::logfile::log(
@@ -672,6 +688,9 @@ pub fn hide_overlay() {
     let st = state();
     let was_visible = st.visible.swap(false, Ordering::Relaxed);
     st.menu_open.store(false, Ordering::Relaxed);
+    if let Ok(mut g) = st.pending_hide.lock() {
+        *g = None;
+    }
     *st.last_feed.lock().unwrap() = None;
     st.url.lock().unwrap().clear();
     st.referer.lock().unwrap().clear();
@@ -927,6 +946,29 @@ fn queue_video_download(row: &QualityRow) {
 /// soon as the heartbeat goes stale or the browser is no longer in front.
 pub fn tick() {
     let st = state();
+    // A `videoOverlayHide` is only honoured after HIDE_GRACE. Pages with many
+    // autoplaying previews (and separate audio frames) send a hide moments
+    // after each show; acting on it immediately made the button blink on and
+    // off so fast it looked like it never appeared. A genuine pause/close stops
+    // the heartbeat, so this grace plus STALE_AFTER still hides the button.
+    if st.visible.load(Ordering::Relaxed) {
+        let due = st
+            .pending_hide
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .map(|t| t.elapsed() >= HIDE_GRACE)
+            .unwrap_or(false);
+        if due {
+            if let Ok(mut g) = st.pending_hide.lock() {
+                *g = None;
+            }
+            hide_overlay();
+            return;
+        }
+    } else if let Ok(mut g) = st.pending_hide.lock() {
+        *g = None;
+    }
     let hwnd = st.hwnd.load(Ordering::Relaxed) as isize;
     if hwnd != 0 {
         refresh_window(hwnd, false);
@@ -965,7 +1007,12 @@ pub fn poll_file() {
                 {
                     let action = v.get("action").and_then(|s| s.as_str()).unwrap_or("");
                     if action == "videoOverlayHide" {
-                        hide_overlay();
+                        // Debounce: schedule the hide instead of acting on it at
+                        // once, so a hide that races with the next show does not
+                        // make the panel flicker (handled in `tick`).
+                        if let Ok(mut g) = state().pending_hide.lock() {
+                            *g = Some(Instant::now());
+                        }
                     } else {
                         let url = v.get("url").and_then(|s| s.as_str()).unwrap_or("");
                         let referer = v.get("referer").and_then(|s| s.as_str()).unwrap_or("");
@@ -1059,6 +1106,31 @@ pub fn poll_file() {
     tick();
 }
 
+/// Poll `pending/overlay.json` from a dedicated background thread.
+///
+/// `poll_file()` used to run only from the eframe `update()` loop. Once the
+/// user minimized DM Ultra to the system tray the main window is parked
+/// off-screen (or hidden), and eframe stops scheduling frames for it, so
+/// `poll_file()` stopped running: the extension heartbeat went stale and the
+/// floating button vanished over a still-playing video. This thread keeps the
+/// overlay following the browser independently of the GUI frame loop and of
+/// the window's visibility. Idempotent: only the first call starts the thread.
+#[cfg(windows)]
+pub fn spawn_poller() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("overlay-poller".into())
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_millis(300));
+            // Cheap when nothing changed: a metadata() stat plus, at most,
+            // one parse per new heartbeat (guarded by LAST_HEARTBEAT).
+            poll_file();
+        });
+}
+
 fn feed_is_fresh(st: &OverlayState) -> bool {
     st.last_feed
         .lock()
@@ -1066,8 +1138,13 @@ fn feed_is_fresh(st: &OverlayState) -> bool {
         .unwrap_or(false)
 }
 
-/// The overlay may only be shown over a playing video that lives in the
-/// foreground browser window.
+/// The overlay is shown whenever a playing video heartbeat is fresh and the
+/// reported rectangle is on screen. Earlier versions also required the browser
+/// to be the focused/visible window on top, which repeatedly made the button
+/// vanish (multi-app desktops, editors covering the browser, tray). The
+/// extension already stops the heartbeat when the video pauses/ends, the tab is
+/// hidden, or the page unloads, so a fresh feed is enough to show it - and
+/// `update_overlay` still rejects nonsensical geometry.
 fn should_show(st: &OverlayState) -> bool {
     if !st.visible.load(Ordering::Relaxed) {
         return false;
@@ -1076,65 +1153,195 @@ fn should_show(st: &OverlayState) -> bool {
         st.visible.store(false, Ordering::Relaxed);
         return false;
     }
-    foreground_is_browser_window(st)
+    true
 }
 
-/// True when the foreground window belongs to a browser process AND still
-/// contains the reported video rectangle. This is what stops the button
-/// from appearing over the desktop, the DM Ultra window, or another app.
+/// True when the video is visible within a browser window. Focus is not
+/// required: the button is shown over the video whenever the window physically
+/// on top of the video belongs to a browser (respecting occlusion), so it works
+/// when another window (e.g. a terminal on a second monitor) has keyboard focus.
 fn foreground_is_browser_window(st: &OverlayState) -> bool {
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg == 0 || IsIconic(fg) != 0 {
-            return false;
-        }
-        if !window_is_browser(fg) {
-            return false;
-        }
-        let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        if GetWindowRect(fg, &mut wr) == 0 {
-            return false;
-        }
         let vx = st.x.load(Ordering::Relaxed);
         let vy = st.y.load(Ordering::Relaxed);
         let vw = st.w.load(Ordering::Relaxed);
         let vh = st.h.load(Ordering::Relaxed);
-        let ix = (vx + vw).min(wr.right) - vx.max(wr.left);
-        let iy = (vy + vh).min(wr.bottom) - vy.max(wr.top);
-        // At least half of the video must still be inside the window that
-        // has focus (guards against stale coordinates after a window move
-        // or a background tab reporting while another window is in front).
-        ix > 0
-            && iy > 0
-            && (ix as i64 * iy as i64) * 2 >= (vw as i64 * vh as i64).max(1)
+        if vw <= 0 || vh <= 0 {
+            return false;
+        }
+        let our_pid = std::process::id();
+
+        // Fast path: the focused window is the browser showing the video.
+        let fg = GetForegroundWindow();
+        if fg != 0 && IsIconic(fg) == 0 && window_is_browser(fg) {
+            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(fg, &mut wr) != 0 {
+                let ix = (vx + vw).min(wr.right) - vx.max(wr.left);
+                let iy = (vy + vh).min(wr.bottom) - vy.max(wr.top);
+                if ix > 0 && iy > 0 {
+                    return true;
+                }
+            }
+        }
+
+        // General path: the video must actually be visible on screen. Sampling
+        // points inside it and checking that the window on top there belongs to
+        // a browser keeps the button on the video when focus is elsewhere while
+        // still hiding it when a non-browser window really covers the video.
+        // Our own overlay window (if it is at a sample point) is skipped.
+        let samples = [
+            (vx + vw / 2, vy + vh / 2),
+            (vx + (vw * 3) / 4, vy + vh / 2),
+            (vx + vw / 2, vy + vh / 4),
+        ];
+        for (px, py) in samples {
+            let h = WindowFromPoint(POINT { x: px, y: py });
+            if h == 0 {
+                continue;
+            }
+            if window_pid(h) == our_pid {
+                continue;
+            }
+            if window_is_browser(h) {
+                return true;
+            }
+        }
+        // Final fallback: any visible browser window whose rectangle still
+        // contains the video. This keeps the button on the video even when the
+        // video is partly covered by another window (e.g. the editor/terminal
+        // that has focus), which is the common "the box isn't showing" case.
+        if visible_browser_contains(vx, vy, vw, vh) {
+            return true;
+        }
+        fg_diag(&format!(
+            "video {vx},{vy} {vw}x{vh} not visible within a browser; fg_exe={:?}",
+            window_exe_name(fg)
+        ));
+        false
     }
 }
 
+struct BrowserProbe {
+    vx: i32,
+    vy: i32,
+    vw: i32,
+    vh: i32,
+    found: bool,
+}
+
+extern "system" fn probe_browser_window(hwnd: isize, lparam: isize) -> i32 {
+    unsafe {
+        let probe = &mut *(lparam as *mut BrowserProbe);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        if !window_is_browser(hwnd) {
+            return 1;
+        }
+        let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(hwnd, &mut wr) == 0 {
+            return 1;
+        }
+        let ix = (probe.vx + probe.vw).min(wr.right) - probe.vx.max(wr.left);
+        let iy = (probe.vy + probe.vh).min(wr.bottom) - probe.vy.max(wr.top);
+        if ix > 0 && iy > 0 {
+            probe.found = true;
+            return 0; // stop enumeration
+        }
+    }
+    1
+}
+
+/// True when some visible (non-minimized) browser window's rectangle contains
+/// part of the reported video rectangle.
+fn visible_browser_contains(vx: i32, vy: i32, vw: i32, vh: i32) -> bool {
+    let mut probe = BrowserProbe { vx, vy, vw, vh, found: false };
+    unsafe {
+        EnumWindows(probe_browser_window, &mut probe as *mut BrowserProbe as isize);
+    }
+    probe.found
+}
+
 fn window_is_browser(hwnd: isize) -> bool {
+    match window_exe_name(hwnd) {
+        Some(exe) => BROWSER_EXES.contains(&exe.as_str()),
+        None => {
+            // OpenProcess was denied (the browser may run elevated or at a
+            // different integrity level). Fall back to the window class, which
+            // a Firefox/Waterfox window ("MozillaWindowClass") or a Chromium
+            // window ("Chrome_WidgetWin_1") reports reliably.
+            let class = window_class_name(hwnd).to_ascii_lowercase();
+            class == "mozillawindowclass"
+                || class == "chrome_widgetwin_1"
+                || class == "chrome_widgetwin_0"
+        }
+    }
+}
+
+/// Lower-cased executable name of the process owning `hwnd`, if readable.
+fn window_pid(hwnd: isize) -> u32 {
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        pid
+    }
+}
+
+fn window_exe_name(hwnd: isize) -> Option<String> {
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
         if pid == 0 {
-            return false;
+            return None;
         }
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h == 0 {
-            return false;
+            return None;
         }
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
         CloseHandle(h);
         if ok == 0 || len == 0 {
-            return false;
+            return None;
         }
         let path = String::from_utf16_lossy(&buf[..len as usize]);
-        let exe = path
-            .rsplit(|c| c == '\\' || c == '/')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        BROWSER_EXES.contains(&exe.as_str())
+        Some(
+            path.rsplit(|c| c == '\\' || c == '/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+        )
+    }
+}
+
+/// Window class name of `hwnd` (empty when it cannot be read).
+fn window_class_name(hwnd: isize) -> String {
+    unsafe {
+        let mut buf = [0u16; 256];
+        let len = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+}
+
+/// Throttled (once per 2 s) diagnostic explaining why the overlay is hidden, so
+/// a rejected browser can be identified from the log.
+fn fg_diag(reason: &str) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let prev = LAST.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) >= 2000
+        && LAST
+            .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        crate::logfile::log("OVERLAY", &format!("hidden: {reason}"));
     }
 }
 
@@ -1693,7 +1900,19 @@ fn paint_window(hwnd: isize, st: &OverlayState) {
                     DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
                     true,
                 );
-                let secondary = quality_detail(row);
+                // Show the total video duration on every dropdown row (next to
+                // the quality/bitrate/size). Rows that already carry a duration
+                // in their detail (DASH) are left untouched, and it is placed
+                // first so DT_END_ELLIPSIS cannot clip it.
+                let row_duration = st.duration.lock().map(|d| d.clone()).unwrap_or_default();
+                let mut secondary = quality_detail(row);
+                if !row_duration.is_empty() && !secondary.contains(row_duration.as_str()) {
+                    secondary = if secondary.is_empty() {
+                        row_duration
+                    } else {
+                        format!("{row_duration} · {secondary}")
+                    };
+                }
                 let secondary_rect = RECT {
                     left: 200,
                     top,

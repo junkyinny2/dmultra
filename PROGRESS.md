@@ -748,3 +748,50 @@
   frames median 0.1 ms, 102 idle frames median 0.5 ms); minimize-modes 16/16,
   tray-only-transition 11/11, minimized-progress 6/6, minimized-capture exit 0,
   single-instance 4/4. `checkpoint.ps1 verify` exit 0.
+
+## v0.089 (released 2026-12-04)
+- **HLS: encrypted TS segments download.** `hls.rs` grew AES-128 decryption:
+  `#EXT-X-KEY` is parsed into a `KeyInfo`, a shared key cache (`KeyState::Aes128`)
+  serves the segment workers, and a media playlist is fetched concurrently
+  (4 at a time), decrypted and appended in order. An encrypted playlist without
+  this support produced an unplayable file; the new `aes` dependency (0.8) is
+  the only new crate. New tests cover the decrypt path; rust suite 45 -> 59.
+- **DASH: rewritten around a real manifest parser.** `dash.rs` now resolves
+  `BaseURL`, parses `Representation`s, expands `$Number$`/`$Time$`/`$Bandwidth$`
+  templates with padding, enumerates `Timeline`/`SegmentTimeline` segments with
+  repeats, and downloads each representation (`download_rep`). Five new unit
+  tests (template expansion, padding, timeline enumeration, fixed-duration
+  playlists, ISO duration).
+- **Overlay: heartbeat survives tray minimisation.** `poll_file()` used to run
+  only from the eframe `update()` loop; once the main window was parked to the
+  tray eframe stopped scheduling frames, the heartbeat went stale and the
+  floating button vanished over a still-playing video. `overlay::spawn_poller()`
+  now polls `pending/overlay.json` from a dedicated background thread started
+  once in `run()`; `gui.rs` drops the in-loop call. A hide grace period keeps
+  hide/show races (autoplaying preview pages) from blinking the panel.
+- **Overlay: browser-window hit-test.** `BrowserProbe::visible_browser_contains`
+  checks the real foreground/visible browser window still contains the reported
+  video rect before the button is shown (the D-007-era check, hardened with a
+  PID lookup of the window owner).
+- **Extension: MSE/blob players now detected.** `content.js` scans the Resource
+  Timing API for `.m3u8`/`.mpd` URLs the page fetched and feeds them to the
+  manifest parser, so players whose `<video>` src is a `blob:` URL still get a
+  quality list. Click links now queue through the overlay panel (`forward()`
+  sends a `videoOverlay` with one "Auto" row) instead of auto-downloading; the
+  `pause`/`ended` listeners no longer hide the overlay (loaded videos keep it).
+- **Extension: `dmDebug` channel.** Content-script state (visibility, video
+  rect, detected URLs, resource-timing count) is forwarded through the service
+  worker to `nmh.rs`, which appends it to `pending\dm-debug.log` for
+  field diagnosis. The four failing extension tests were stale assertions -
+  the harness recorded the load-time debug ping; it now filters `dmDebug`
+  messages out (17/17).
+- **NM registry: Firefox paths fixed.** `NM_REGISTRY_PATHS` gained
+  `Software\Mozilla\NativeMessagingHosts` (the old two-segment `NativeMessaging\Hosts`
+  split was never read by Firefox) and `Software\Waterfox\NativeMessagingHosts`
+  (Waterfox uses its own tree, not Mozilla's).
+- Measured: `build.ps1 check` 0 errors / 79 warnings (one below the 80 baseline),
+  `checkpoint.ps1 test -StopApp` exit 0 - rust 59/59, extension 17/17, GUI frame
+  cost drag median 0.1 ms. Release build 0 errors; `dmultra.exe` 17,679,360 B and
+  `dmultra-nmh.exe` 509,440 B deployed to `C:\dmultra\` (AppContainer
+  ALL APPLICATION PACKAGES grants re-checked on the folder); source + binaries
+  zipped as `dmultra-v0.089.zip`.

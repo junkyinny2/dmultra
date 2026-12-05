@@ -22,6 +22,7 @@ mod http;
 mod limiter;
 mod logfile;
 mod manager;
+mod mux;
 #[cfg(windows)]
 mod overlay;
 mod options;
