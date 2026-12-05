@@ -6,6 +6,34 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Done
 
+### v0.090 - the Waterfox/Firefox extension copy self-updates like Chrome's (done 2026-12-04)
+
+- [x] User report: the Waterfox/Firefox extension must work just like the Chrome one.
+      Chrome's loaded copy self-heals at every GUI start (`sync_installed_extension_copies`,
+      v0.083/D-029) because the scan only covered the six Chromium `User Data` folders;
+      Waterfox's installed `.xpi` was a frozen snapshot inside the profile, so every DM
+      Ultra release left Waterfox on older scripts until a manual reinstall.
+- [x] `src/browser.rs`: `GECKO_DATA_DIRS` (`Mozilla\Firefox`, `Waterfox`) +
+      `gecko_profile_paths()` (tolerant `profiles.ini` parser: only `[Profile*]`
+      sections, `IsRelative=0` honoured, empty `Path=` skipped) +
+      `refresh_gecko_extension_copy()`; `sync_installed_extension_copies` now also
+      rewrites each profile's `extensions\dmultra@dmultra.local.xpi` from
+      `firefox_xpi_bytes()` (the embedded MV2 package) when the bytes differ, and
+      logs `refreshed stale installed Firefox extension copy ... (restart the
+      browser to run it)`. `GECKO_EXT_ID` is now the single source of the add-on id
+      used by both manifests and the NM host manifest.
+- [x] Tests: 2 new profiles.ini parsing tests (section filtering, relative/absolute
+      resolution, empty-path skip); Rust **61/61**, extension **17/17**, drag harness
+      green (`checkpoint.ps1 test -StopApp`, 51 drag frames median 0.1 ms).
+- [x] Proof of the self-heal: the Waterfox xpi was deliberately stale'd, then
+      `dmultra browser` logged the refresh and the file came back byte-identical to
+      the freshly built `dmultra-firefox.xpi` (SHA256 `33E0252C...`). The v0.090
+      package bump (0.28.8) also refreshed the Chrome-loaded copy the same run.
+- [x] Release: VERSION 0.090, package 0.28.8, both exes deployed to `C:\dmultra`,
+      tagged `v0.090`, zipped as `C:\dmultra\dmultra-v0.090.zip`.
+- [ ] Human step: restart Waterfox so it runs the refreshed 0.28.8 copy (the log
+      line says so); Chrome needs its usual `chrome://extensions` -> Reload.
+
 ### v0.086 - full quality lists (service-worker manifest parsing) + panel polish (done 2026-12-02)
 
 - [x] User feedback on v0.085: the dropdown had few options (often only the autoplaying

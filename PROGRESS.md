@@ -1,5 +1,33 @@
 # DM Ultra - Progress log
 
+## v0.090 (released 2026-12-04)
+- User report: the Waterfox/Firefox extension must work "just like the Chrome one".
+  Diagnosis: Chrome's loaded copy self-heals at every GUI start
+  (`sync_installed_extension_copies`, v0.083/D-029), but its scan only covered the
+  six Chromium `User Data` folders - Waterfox's installed `dmultra@dmultra.local.xpi`
+  inside `%APPDATA%\Waterfox\Profiles\...\extensions\` was a frozen snapshot, so every
+  DM Ultra release left Waterfox running older scripts until a manual reinstall.
+  (The rest of the chain was already proven working: NM registered under both
+  `Software\Mozilla\...` and `Software\Waterfox\...`, the gecko id in
+  `allowed_extensions`, and overlay heartbeats/queued rows arriving from Waterfox.)
+- Fix (`src/browser.rs`): `GECKO_DATA_DIRS` = `Mozilla\Firefox` + `Waterfox`;
+  `gecko_profile_paths()` parses each `profiles.ini` (only `[Profile*]` sections,
+  `IsRelative=0` honoured, empty `Path=` skipped, unknown sections ignored);
+  `refresh_gecko_extension_copy()` rewrites the profile's `.xpi` from
+  `firefox_xpi_bytes()` - the same embedded MV2 package `build_xpi` writes - when the
+  bytes differ, logging `refreshed stale installed Firefox extension copy ... (restart
+  the browser to run it)`. `GECKO_EXT_ID` is now the single source of the add-on id
+  for both manifests and the NM host manifest. `build_xpi` refactored onto the shared
+  byte builder.
+- Tests: `profiles_ini_yields_only_profile_sections`,
+  `profiles_ini_resolves_relative_and_absolute_paths` (61 Rust total), ext 17/17,
+  `checkpoint.ps1 test -StopApp` green (51 drag frames median 0.1 ms).
+- Proof: the Waterfox xpi was deliberately stale'd; `dmultra browser` logged the
+  refresh and the file returned byte-identical to the fresh `dmultra-firefox.xpi`
+  (SHA256 `33E0252C...`). The 0.28.8 package bump refreshed the Chrome-loaded copy
+  in the same run. Waterfox needs one restart to run the new copy.
+- Release: VERSION 0.090, package 0.28.8, both exes deployed, tagged, zipped.
+
 ## v0.086 (released 2026-12-02)
 - User report after v0.085: the dropdown "doesn't have all the options that IDM and
   Video DownloadHelper have" and it "only downloads the preview before the show" -

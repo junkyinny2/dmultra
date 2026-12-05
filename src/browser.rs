@@ -172,7 +172,7 @@ fn manifest_json() -> String {
     {{"matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start", "all_frames": true}}
   ],
   "browser_specific_settings": {{
-    "gecko": {{"id": "dmultra@dmultra.local", "strict_min_version": "115.0"}}
+    "gecko": {{"id": "{GECKO_EXT_ID}", "strict_min_version": "115.0"}}
   }}
 }}
 "#,
@@ -274,7 +274,7 @@ fn manifest_firefox_json() -> String {
     {{"matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start", "all_frames": true}}
   ],
   "browser_specific_settings": {{
-    "gecko": {{"id": "dmultra@dmultra.local", "strict_min_version": "115.0"}}
+    "gecko": {{"id": "{GECKO_EXT_ID}", "strict_min_version": "115.0"}}
   }}
 }}
 "#,
@@ -282,15 +282,104 @@ fn manifest_firefox_json() -> String {
     )
 }
 
-/// Build the Firefox package (.xpi) next to the extension folder.
-fn build_xpi(dir: &std::path::Path) -> Result<std::path::PathBuf> {
+/// The Firefox package (.xpi) payload: the MV2 manifest plus both scripts.
+fn firefox_xpi_bytes() -> Vec<u8> {
     let mut zip = ZipBuilder::new();
     zip.add("manifest.json", manifest_firefox_json().as_bytes());
     zip.add("content.js", CONTENT_JS.as_bytes());
     zip.add("background.js", BACKGROUND_JS.as_bytes());
+    zip.finish()
+}
+
+/// Build the Firefox package (.xpi) next to the extension folder.
+fn build_xpi(dir: &std::path::Path) -> Result<std::path::PathBuf> {
     let path = dir.parent().unwrap_or(dir).join("dmultra-firefox.xpi");
-    std::fs::write(&path, zip.finish()).context("write .xpi")?;
+    std::fs::write(&path, firefox_xpi_bytes()).context("write .xpi")?;
     Ok(path)
+}
+
+/// Profile directories declared in a Firefox-family `profiles.ini`.
+///
+/// Only `[Profile*]` sections are considered; `Path=` is relative to the
+/// profiles.ini directory unless `IsRelative=0`. The parse is deliberately
+/// tolerant: unknown sections and keys are skipped.
+fn gecko_profile_paths(root: &std::path::Path, ini: &str) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let mut in_profile = false;
+    let mut relative = true;
+    let mut path: Option<String> = None;
+    let mut flush = |in_profile: bool,
+                     relative: bool,
+                     path: &mut Option<String>,
+                     paths: &mut Vec<PathBuf>| {
+        if !in_profile {
+            return;
+        }
+        if let Some(p) = path.take() {
+            let joined = if relative {
+                root.join(&p)
+            } else {
+                PathBuf::from(p)
+            };
+            if joined.is_dir() {
+                paths.push(joined);
+            }
+        }
+    };
+    for line in ini.lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            flush(in_profile, relative, &mut path, &mut paths);
+            in_profile = name.starts_with("Profile");
+            relative = true;
+            continue;
+        }
+        if !in_profile {
+            continue;
+        }
+        if let Some(v) = line.strip_prefix("Path=") {
+            let v = v.trim();
+            // An empty `Path=` resolves to the root itself; skip it.
+            if !v.is_empty() {
+                path = Some(v.to_string());
+            }
+        } else if let Some(v) = line.strip_prefix("IsRelative=") {
+            relative = v.trim() == "1";
+        }
+    }
+    flush(in_profile, relative, &mut path, &mut paths);
+    paths
+}
+
+/// Refresh one installed Firefox/Waterfox `.xpi` copy when it differs from the
+/// package this binary embeds. Returns whether anything changed. The browser
+/// picks the new copy up at its next start.
+fn refresh_gecko_extension_copy(target: &std::path::Path, body: &[u8]) -> bool {
+    let same = std::fs::read(target)
+        .map(|current| current == body)
+        .unwrap_or(false);
+    if same {
+        return false;
+    }
+    match std::fs::write(target, body) {
+        Ok(()) => {
+            crate::logfile::log(
+                "EXT",
+                &format!(
+                    "refreshed stale installed Firefox extension copy at {} (restart the browser to run it)",
+                    target.display()
+                ),
+            );
+            true
+        }
+        Err(error) => {
+            crate::logfile::log(
+                "EXT",
+                &format!("could not update {} : {error}", target.display()),
+            );
+            false
+        }
+    }
 }
 
 /// Build the Chrome package (.crx, CRX3) next to the extension folder.
@@ -355,7 +444,7 @@ pub fn install() -> Result<PathBuf> {
   "path": {json_path},
   "type": "stdio",
   "allowed_origins": ["chrome-extension://{EXT_ID}/"],
-  "allowed_extensions": ["dmultra@dmultra.local"]
+  "allowed_extensions": ["{GECKO_EXT_ID}"]
 }}
 "#,
         json_path = serde_json::to_string(&host_binary.display().to_string()).unwrap_or_default(),
@@ -415,6 +504,20 @@ const BROWSER_DATA_DIRS: [&str; 6] = [
     r"BraveSoftware\Brave-Browser\User Data",
     r"Chromium\User Data",
 ];
+
+/// Firefox-family `%APPDATA%` folders. Each holds a `profiles.ini` that names
+/// the profile directories, and each profile keeps the installed extension as a
+/// single `extensions\<id>.xpi` copy - the Firefox equivalent of Chrome's loaded
+/// unpacked folder, and equally stale after a DM Ultra update unless it is
+/// refreshed too. Waterfox reads its own `Waterfox` tree, not Mozilla's.
+const GECKO_DATA_DIRS: [&str; 2] = [
+    r"Mozilla\Firefox",
+    r"Waterfox",
+];
+
+/// The add-on id Firefox/Waterfox know the extension by (the gecko
+/// `browser_specific_settings.id`).
+const GECKO_EXT_ID: &str = "dmultra@dmultra.local";
 
 /// Is this folder a copy of the DM Ultra unpacked extension?
 fn is_browser_extension_dir(path: &std::path::Path) -> bool {
@@ -525,6 +628,27 @@ pub fn sync_installed_extension_copies() -> usize {
                             ),
                         );
                     }
+                }
+            }
+        }
+    }
+    // Firefox-family browsers install the extension as one `.xpi` copy inside
+    // the profile. Refresh those copies too, so Waterfox/Firefox never run
+    // older scripts than the Chrome copies do (the same staleness the
+    // Chromium scan above fixes, via `profiles.ini` + `extensions\*.xpi`).
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let xpi = firefox_xpi_bytes();
+        for relative in GECKO_DATA_DIRS {
+            let root = PathBuf::from(&appdata).join(relative);
+            let Ok(ini) = std::fs::read_to_string(root.join("profiles.ini")) else {
+                continue;
+            };
+            for profile in gecko_profile_paths(&root, &ini) {
+                let target = profile
+                    .join("extensions")
+                    .join(format!("{GECKO_EXT_ID}.xpi"));
+                if refresh_gecko_extension_copy(&target, &xpi) {
+                    updated += 1;
                 }
             }
         }
@@ -2172,6 +2296,38 @@ mod tests {
         assert!(!is_pending_queue_name("nm-trace.log"));
         assert!(!is_pending_queue_name(".json"));
         assert!(!is_pending_queue_name("1760000000000000000-overlay.json"));
+    }
+
+    #[test]
+    fn profiles_ini_yields_only_profile_sections() {
+        use std::path::Path;
+        let root = Path::new(r"C:\fake\Waterfox");
+        let ini = "[Install6F940AC27A98DD61]\nDefault=Profiles/x.default-release\nLocked=1\n\n\
+                   [Profile1]\nName=68-edition-default\nIsRelative=1\n\
+                   Path=Profiles/hk3fwlk8.68-edition-default\nDefault=1\n\n\
+                   [Profile0]\nName=default-release\n\
+                   Path=Profiles/iwsxjiag.default-release\n\n\
+                   [BackgroundTasksProfiles]\nAgent=4swyidn7.x\n";
+        // No profile directories exist under the fake root, so nothing is
+        // yielded; the parse itself must not panic or leak other sections.
+        assert!(super::gecko_profile_paths(root, ini).is_empty());
+    }
+
+    #[test]
+    fn profiles_ini_resolves_relative_and_absolute_paths() {
+        use std::path::Path;
+        // Use the package manifest dir as a stand-in root: `browser.rs`
+        // lives in <root>/src, and `../browser-extension` exists there.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ini = "[General]\nStartWithLastProfile=1\n\n\
+                   [Profile1]\nIsRelative=1\nPath=../browser-extension\n\n\
+                   [Profile0]\nPath=";
+        let paths = super::gecko_profile_paths(root, ini);
+        assert_eq!(paths.len(), 1, "relative profile resolves, empty Path= is skipped");
+        assert!(paths[0].ends_with(std::path::Path::new("browser-extension")));
+
+        let abs = super::gecko_profile_paths(root, "[Profile0]\nIsRelative=0\nPath=Z:\\nowhere\\p\n");
+        assert!(abs.is_empty(), "non-existent absolute profile is skipped");
     }
 
     #[test]
