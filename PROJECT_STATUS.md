@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-04 21:39 - v0.090: Waterfox/Firefox extension copies self-update like Chrome's (profiles.ini scan + .xpi refresh from the embedded MV2 package); rust 61/61 ext 17/17; deployed + tagged + zipped [git a831a6f master, dirty=1, VERSION 0.090]
+Last checkpoint: 2026-12-05 14:53 - FEATURES.md: source-grounded feature list for v0.090 (engine, media, browser integration, UI); docs-only, no code changes [git 0ca96b8 master, dirty=2, VERSION 0.090]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -262,6 +262,7 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-05 14:53 | git 0ca96b8 master dirty=2 | FEATURES.md: source-grounded feature list for v0.090 (engine, media, browser integration, UI); docs-only, no code changes
 - 2026-12-04 21:39 | git a831a6f master dirty=1 | v0.090: Waterfox/Firefox extension copies self-update like Chrome's (profiles.ini scan + .xpi refresh from the embedded MV2 package); rust 61/61 ext 17/17; deployed + tagged + zipped
 - 2026-12-04 20:14 | git 75e6be6 master dirty=0 | v0.089: HLS AES-128 segments, DASH rewrite, tray-safe overlay poller, MSE/blob detection, auto-FFmpeg mux, Firefox NM paths; rust 59/59 ext 17/17; deployed + zipped
 - 2026-12-03 08:02 | git b1de768 master dirty=0 | v0.088: fixed background.js forwarding overlay heartbeats as auto-downloads; overlay now shows full quality list, waits for row click; ext 17/17 rust 45/45
@@ -281,7 +282,6 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
 - 2026-11-19 15:41 | git 6162660 master dirty=4 | drag-profile harness hardened (SwitchToThisWindow escalation + throws when the drag never engaged); re-measured on the shipped v0.076: 40 drag frames at 0.2 ms, idle median 0.3 ms
 - 2026-11-19 15:26 | git 74ad8ad master dirty=5 | v0.076 released: cached window sweep + drag fast path (402 ms -> 0.6 ms/frame), double-click via GetDoubleClickTime, drag-profile harness proven
 - 2026-11-19 10:44 | git 0a3764a master dirty=2 | checkpoint.ps1 now resolves the derived extension version
-- 2026-11-19 10:36 | git de04574 master dirty=2 | post-release bookkeeping: publish and browser-integration reinstall recorded
 <!-- CHECKPOINT:END -->
 
 

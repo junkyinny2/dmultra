@@ -7,6 +7,10 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
+- 2026-12-05 docs: new `FEATURES.md` - the v0.090 feature list derived directly from
+  source inspection (download engine, queueing/scheduling/automation, streaming media,
+  browser integration, user interface, packaging/clipboard/tray hygiene), cross-checked
+  against the code before every claim. Docs-only; no code or binary changes.
 - 2026-12-02 tooling/publishing (recorded with v0.084): the four local releases are on
   GitHub (`origin/master` `77de30d`, tags `v0.080`..`v0.083`), and `checkpoint.ps1` /
   `test-window-drag-profile.ps1` detect any `dmultra*` GUI copy instead of only a process
