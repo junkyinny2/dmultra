@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-04 20:14 - v0.089: HLS AES-128 segments, DASH rewrite, tray-safe overlay poller, MSE/blob detection, auto-FFmpeg mux, Firefox NM paths; rust 59/59 ext 17/17; deployed + zipped [git 75e6be6 master, dirty=0, VERSION 0.089]
+Last checkpoint: 2026-12-04 21:39 - v0.090: Waterfox/Firefox extension copies self-update like Chrome's (profiles.ini scan + .xpi refresh from the embedded MV2 package); rust 61/61 ext 17/17; deployed + tagged + zipped [git a831a6f master, dirty=1, VERSION 0.090]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -262,6 +262,7 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-04 21:39 | git a831a6f master dirty=1 | v0.090: Waterfox/Firefox extension copies self-update like Chrome's (profiles.ini scan + .xpi refresh from the embedded MV2 package); rust 61/61 ext 17/17; deployed + tagged + zipped
 - 2026-12-04 20:14 | git 75e6be6 master dirty=0 | v0.089: HLS AES-128 segments, DASH rewrite, tray-safe overlay poller, MSE/blob detection, auto-FFmpeg mux, Firefox NM paths; rust 59/59 ext 17/17; deployed + zipped
 - 2026-12-03 08:02 | git b1de768 master dirty=0 | v0.088: fixed background.js forwarding overlay heartbeats as auto-downloads; overlay now shows full quality list, waits for row click; ext 17/17 rust 45/45
 - 2026-12-02 22:53 | git d18581b master dirty=0 | v0.086: service-worker manifest parsing (full quality lists), 12 panel rows, pill/menu polish, tested file names; ext 17/17 rust 45/45; live probe green; deployed + zipped
@@ -281,7 +282,6 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
 - 2026-11-19 15:26 | git 74ad8ad master dirty=5 | v0.076 released: cached window sweep + drag fast path (402 ms -> 0.6 ms/frame), double-click via GetDoubleClickTime, drag-profile harness proven
 - 2026-11-19 10:44 | git 0a3764a master dirty=2 | checkpoint.ps1 now resolves the derived extension version
 - 2026-11-19 10:36 | git de04574 master dirty=2 | post-release bookkeeping: publish and browser-integration reinstall recorded
-- 2026-11-19 10:26 | git 385cc3a master dirty=8 | v0.075: extension observer attach + resolution labels + 2s overlay heartbeat; EXT_VERSION from CARGO_PKG_VERSION (D-014 closed); v0.074 committed, tagged and zipped
 <!-- CHECKPOINT:END -->
 
 
