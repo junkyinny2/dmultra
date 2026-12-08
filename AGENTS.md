@@ -90,10 +90,13 @@ Additional invariants:
   GUI only acts on a changed file, deletes one older than ~5 s, and
   `overlay.rs` hides the button when the heartbeat stops (`STALE_AFTER`).
   The nmh writes it with write-then-rename.
-- `overlay.rs` verifies the foreground window belongs to a browser
-  process (`BROWSER_EXES`) and still contains the reported video rect
-  before showing. Do not relax that check; it is what stops the button
-  flashing at stale coordinates.
+- `overlay.rs` verifies the video is physically on top inside a browser
+  window (`video_screen_active`: the foreground browser contains the rect,
+  else the window on top at sample points inside the video must be a browser)
+  before showing, and the pill auto-hides until hovered (idle = alpha 0 +
+  `WS_EX_TRANSPARENT`, D-034). Do not relax either check; they are what
+  stops the button flashing at stale coordinates or floating over other
+  apps and screens.
 - The panel is a **labelled Win32 pill** (download glyph + "Download this
   video" + chevron), not a DOM element and not a bare icon. Detection covers
   URL-extension media (`content.js` / `onBeforeRequest`) **and** the response

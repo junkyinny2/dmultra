@@ -34,6 +34,9 @@ struct Segment {
     key: Option<Arc<KeyInfo>>,
     /// Media sequence number, used to derive the IV when none is given.
     seq: u64,
+    /// `#EXTINF` duration in seconds (or `#EXT-X-TARGETDURATION` as a
+    /// fallback), used to estimate the total download size.
+    duration: f64,
 }
 
 /// Parsed `#EXT-X-KEY` for an AES-128 segment.
@@ -107,7 +110,7 @@ pub async fn run_hls(
 
     // 2. Master playlist -> pick the highest-bandwidth variant (and capture the
     //    separate audio rendition URL when the stream uses one).
-    let (playlist_url, playlist_text, audio_url) =
+    let (playlist_url, playlist_text, audio_url, variant_bw) =
         match pick_variant(&client, &rec.url, &playlist_text, &auth_hdr, &referer_hdr).await {
             Ok(v) => v,
             Err(e) => {
@@ -136,6 +139,25 @@ pub async fn run_hls(
         );
         let msg = rec.last_error.clone().unwrap_or_default();
         return (rec, HlsOutcome::Failed(msg));
+    }
+
+    // Estimate the total transfer so progress can show a percentage: an HLS
+    // stream has no Content-Length for the whole file, so use the media
+    // seconds × the variant's bandwidth (plus a ~128 kbps guess for a
+    // separate audio rendition). The estimate is refined from measured
+    // bytes as segments land (below).
+    let dur_sum: f64 = media.segments.iter().map(|s| s.duration).sum();
+    let audio_est = if audio_url.is_some() {
+        estimate_total_bytes(dur_sum, 128_000)
+    } else {
+        0
+    };
+    let est_total = estimate_total_bytes(dur_sum, variant_bw).saturating_add(audio_est);
+    if let Some(u) = &ui {
+        u.begin();
+        if est_total > 0 {
+            u.set_total(est_total);
+        }
     }
 
     // 4. Download segments concurrently into ordered part files. The fMP4
@@ -171,6 +193,7 @@ pub async fn run_hls(
 
     let seg_count = media.segments.len();
     let mut done_seg: usize = 0;
+    let mut last_est = est_total;
     const WAVE: usize = 4;
     let mut idx = 0usize;
     while idx < seg_count {
@@ -202,8 +225,11 @@ pub async fn run_hls(
             }));
         }
         for j in joins {
-            match j.await {
-                Ok(Ok(sz)) => total += sz,
+            let sz = match j.await {
+                Ok(Ok(sz)) => {
+                    total += sz;
+                    sz
+                }
                 Ok(Err(e)) => {
                     let _ = std::fs::remove_dir_all(&part_dir);
                     rec.status = Status::Failed;
@@ -218,10 +244,22 @@ pub async fn run_hls(
                     let msg = rec.last_error.clone().unwrap_or_default();
                     return (rec, HlsOutcome::Failed(msg));
                 }
-            }
+            };
             done_seg += 1;
             if let Some(u) = &ui {
-                u.on_bytes(total);
+                // `on_bytes` is incremental: report this segment's size,
+                // not the running total.
+                u.on_bytes(sz);
+                // Refine the total estimate from measured bytes: average
+                // segment size × segment count (+ the audio guess), clamped
+                // so the percentage never runs ahead of downloaded bytes.
+                let est = ((total as f64 / done_seg as f64) * seg_count as f64) as u64
+                    + audio_est;
+                let est = est.max(total);
+                if est != last_est {
+                    last_est = est;
+                    u.set_total(est);
+                }
             }
         }
         idx += WAVE;
@@ -299,6 +337,7 @@ pub async fn run_hls(
                 &referer_hdr,
                 &limiter,
                 &cancel,
+                ui.as_ref(),
             )
             .await
             {
@@ -359,6 +398,10 @@ impl MediaPlaylist {
         let mut pending_range: Option<(u64, u64)> = None;
         // Running offset for `#EXT-X-BYTERANGE` without an explicit `@offset`.
         let mut next_range_offset: u64 = 0;
+        // `#EXTINF` for the next segment URI, and `#EXT-X-TARGETDURATION` as
+        // the fallback when a segment has no `#EXTINF` of its own.
+        let mut pending_duration: f64 = 0.0;
+        let mut target_duration: f64 = 0.0;
 
         for raw in text.lines() {
             let line = raw.trim();
@@ -409,6 +452,19 @@ impl MediaPlaylist {
                 }
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("#EXTINF:") {
+                // `#EXTINF:<secs>[,<title>]` — only the duration matters here.
+                pending_duration = rest
+                    .split(',')
+                    .next()
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+                target_duration = rest.trim().parse::<f64>().unwrap_or(0.0);
+                continue;
+            }
             if line.starts_with('#') {
                 continue;
             }
@@ -432,11 +488,18 @@ impl MediaPlaylist {
                 next_range_offset = 0;
             }
             let seq = media_seq + segments.len() as u64;
+            let duration = if pending_duration > 0.0 {
+                pending_duration
+            } else {
+                target_duration
+            };
+            pending_duration = 0.0;
             segments.push(Segment {
                 url,
                 range,
                 key: seg_key,
                 seq,
+                duration,
             });
         }
         Ok(MediaPlaylist { segments, init })
@@ -470,16 +533,18 @@ async fn fetch_text(
 /// If `text` is a master playlist (contains #EXT-X-STREAM-INF), fetch
 /// the highest-bandwidth variant and return its URL + text, plus the URL of
 /// its separate audio rendition (`#EXT-X-MEDIA:TYPE=AUDIO`) when the stream
-/// keeps sound in its own playlist.
+/// keeps sound in its own playlist. The fourth element is the chosen
+/// variant's `BANDWIDTH` (0 when the input was already a media playlist),
+/// used to estimate the total download size.
 async fn pick_variant(
     client: &reqwest::Client,
     base_url: &str,
     text: &str,
     auth: &Option<(String, String)>,
     referer: &Option<String>,
-) -> Result<(String, String, Option<String>)> {
+) -> Result<(String, String, Option<String>, u64)> {
     if !text.contains("#EXT-X-STREAM-INF") {
-        return Ok((base_url.to_string(), text.to_string(), None));
+        return Ok((base_url.to_string(), text.to_string(), None, 0));
     }
     let base = url::Url::parse(base_url).context("bad playlist URL")?;
 
@@ -537,11 +602,11 @@ async fn pick_variant(
         }
         i += 1;
     }
-    let (_, variant_url, audio_group) =
+    let (bw, variant_url, audio_group) =
         best.ok_or_else(|| anyhow!("master playlist had no variants"))?;
     let audio_url = audio_group.and_then(|g| audio.get(&g).map(|(u, _)| u.clone()));
     let text = fetch_text(client, &variant_url, auth, referer).await?;
-    Ok((variant_url, text, audio_url))
+    Ok((variant_url, text, audio_url, bw))
 }
 
 /// Fetch bytes, honouring an optional `Range` request for byte-range segments.
@@ -777,6 +842,16 @@ pub fn is_hls_url(url: &str) -> bool {
     lower.ends_with(".m3u8")
 }
 
+/// Estimated bytes for `duration_secs` of media at `bandwidth` bits/s.
+/// Returns 0 when either input is unknown, so callers can skip reporting.
+fn estimate_total_bytes(duration_secs: f64, bandwidth: u64) -> u64 {
+    if duration_secs <= 0.0 || bandwidth == 0 {
+        0
+    } else {
+        (duration_secs * bandwidth as f64 / 8.0) as u64
+    }
+}
+
 
 /// Download a whole media playlist (init + every segment, decrypted when
 /// needed) into one file. Used for the separate audio rendition, which is a
@@ -789,6 +864,7 @@ async fn download_playlist_to_file(
     referer: &Option<String>,
     limiter: &Arc<crate::limiter::SpeedLimiter>,
     cancel: &watch::Receiver<bool>,
+    ui: Option<&Arc<dyn crate::ui::ProgressSink>>,
 ) -> Result<u64> {
     let text = fetch_text(client, playlist_url, auth, referer).await?;
     let media = MediaPlaylist::parse(playlist_url, &text)?;
@@ -803,6 +879,9 @@ async fn download_playlist_to_file(
         let bytes = fetch_bytes(client, &init_url, init_range, auth, referer).await?;
         out.write_all(&bytes).context("write failed")?;
         total += bytes.len() as u64;
+        if let Some(u) = ui {
+            u.on_bytes(bytes.len() as u64);
+        }
     }
     for seg in &media.segments {
         if *cancel.borrow() {
@@ -817,6 +896,9 @@ async fn download_playlist_to_file(
         limiter.acquire(bytes.len() as u64).await;
         out.write_all(&bytes).context("write failed")?;
         total += bytes.len() as u64;
+        if let Some(u) = ui {
+            u.on_bytes(bytes.len() as u64);
+        }
     }
     let _ = out.flush();
     let _ = out.sync_all();
@@ -890,6 +972,30 @@ mod tests {
             #EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key\"\n\
             #EXTINF:4.0,\nseg1.ts\n";
         assert!(MediaPlaylist::parse("https://cdn.test/x.m3u8", text).is_err());
+    }
+
+    #[test]
+    fn media_playlist_parses_extinf_durations() {
+        let text = "#EXTM3U\n\
+            #EXT-X-TARGETDURATION:6\n\
+            #EXTINF:4.033,\nseg1.ts\n\
+            #EXTINF:5.5,Title Here\nseg2.ts\n\
+            seg3.ts\n";
+        let media = MediaPlaylist::parse("https://cdn.test/v.m3u8", text).unwrap();
+        assert_eq!(media.segments.len(), 3);
+        assert!((media.segments[0].duration - 4.033).abs() < 1e-9);
+        assert!((media.segments[1].duration - 5.5).abs() < 1e-9);
+        // A segment without EXTINF falls back to #EXT-X-TARGETDURATION.
+        assert!((media.segments[2].duration - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn estimate_total_bytes_converts_duration_and_bandwidth() {
+        // 100 s at 1 Mbit/s = 12.5 MB.
+        assert_eq!(estimate_total_bytes(100.0, 1_000_000), 12_500_000);
+        // Unknown inputs yield 0 so callers skip reporting.
+        assert_eq!(estimate_total_bytes(0.0, 1_000_000), 0);
+        assert_eq!(estimate_total_bytes(100.0, 0), 0);
     }
 
     #[test]

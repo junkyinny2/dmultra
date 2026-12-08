@@ -542,8 +542,20 @@ function getVideoRect() {
     }
   });
   if (!best) return null;
+  // Firefox/Waterfox expose exact CSS-pixel screen coordinates for the
+  // current frame viewport (accurate with sidebars, vertical tabs, DevTools,
+  // and even inside cross-origin iframes where parent traversal is blocked).
+  if (typeof window.mozInnerScreenX === 'number' && typeof window.mozInnerScreenY === 'number') {
+    return {
+      x: Math.round(best.left + window.mozInnerScreenX),
+      y: Math.round(best.top + window.mozInnerScreenY),
+      w: Math.round(best.width),
+      h: Math.round(best.height),
+    };
+  }
   // Convert to screen coords. In a same-origin iframe the video rect is
-  // relative to the frame viewport, so add the cumulative frame offsets.
+  // relative to the frame viewport, so add the cumulative frame offsets and
+  // use the top window's outer/inner chrome dimensions.
   let ox = 0, oy = 0;
   let win = window;
   try {
@@ -558,8 +570,8 @@ function getVideoRect() {
   } catch (e) {
     return null; // cross-origin ancestor: screen coords are unknowable here
   }
-  const sx = Math.round(ox + best.left + window.screenX + (window.outerWidth - window.innerWidth) / 2);
-  const sy = Math.round(oy + best.top + window.screenY + (window.outerHeight - window.innerHeight));
+  const sx = Math.round(ox + best.left + win.screenX + (win.outerWidth - win.innerWidth) / 2);
+  const sy = Math.round(oy + best.top + win.screenY + (win.outerHeight - win.innerHeight));
   return { x: sx, y: sy, w: Math.round(best.width), h: Math.round(best.height) };
 }
 

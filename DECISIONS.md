@@ -371,6 +371,25 @@ Consequence: do not move manifest parsing back into the page context, and do not
 re-fetch a playlist that `requestManifest`/`manifestParsing` already handles (the
 dedupe is what keeps detection loops from ping-ponging between worker and page).
 
+### D-034 The video pill is occlusion-gated and auto-hides until hovered - locked (2026-12-07)
+The topmost "Download this video" pill stayed on screen over every app and monitor:
+`should_show` only checked heartbeat freshness (the browser check had been relaxed
+when it "made the button vanish" on multi-app desktops), and its last-resort
+`visible_browser_contains` fallback returned true even when another window covered
+the video. The user required the box to appear only while the video screen itself is
+active, and to hide itself until hovered. The occlusion check (`video_screen_active`:
+the foreground browser must contain the video rect, else the window physically on top
+at three sample points inside the video must belong to a browser) is wired back into
+`should_show`, the always-true fallback is deleted, and a 600 ms `OCCLUDE_GRACE`
+keeps Alt-Tab / snap-layout transitions from blinking. On top of that the pill
+auto-hides: idle it is alpha 0 + `WS_EX_TRANSPARENT` (invisible and click-through, so
+it never covers or blocks the video), an 80 ms `GetCursorPos` poll wakes it on hover,
+`WM_MOUSELEAVE` re-hides it instantly, and an open dropdown forces it visible.
+Consequence: do not re-add a "some browser window exists somewhere" fallback and do
+not show the pill above a non-browser window; if the button "isn't showing" while a
+browser is up, the video is genuinely covered or the heartbeat is stale - check
+`pending\overlay.json` and the `fg_exe=` OVERLAY log lines before relaxing D-034.
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

@@ -460,7 +460,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     parseManifest(msg.url, sender.tab.id);
   }
 });
-chrome.runtime.onInstalled.addListener(() => {
+function ensureContextMenus() {
   chrome.contextMenus.removeAll(() => {
     if (chrome.runtime.lastError) {
       console.error('DM Ultra: could not refresh context menus:', chrome.runtime.lastError.message);
@@ -490,7 +490,11 @@ chrome.runtime.onInstalled.addListener(() => {
       });
     }
   });
-});
+}
+chrome.runtime.onInstalled.addListener(ensureContextMenus);
+if (chrome.runtime.onStartup && chrome.runtime.onStartup.addListener) {
+  chrome.runtime.onStartup.addListener(ensureContextMenus);
+}
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'dmultra-link' && info.linkUrl &&
       /^https?:/i.test(info.linkUrl)) {

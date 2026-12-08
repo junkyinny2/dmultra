@@ -7,6 +7,13 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
+- 2026-12-07 overlay (v0.091): the "Download this video" pill no longer floats over
+  other programs or screens - `should_show` now requires the video to be physically
+  on top inside a browser window (the occlusion check is wired back in and the
+  always-true "some browser window exists" fallback is deleted, D-034) - and it
+  auto-hides until hovered: idle it is fully transparent and click-through
+  (`WS_EX_TRANSPARENT` + alpha 0), the cursor entering its rect wakes it (80 ms poll,
+  `WM_MOUSELEAVE` re-hides instantly) and an open dropdown keeps it visible.
 - 2026-12-05 docs: new `FEATURES.md` - the v0.090 feature list derived directly from
   source inspection (download engine, queueing/scheduling/automation, streaming media,
   browser integration, user interface, packaging/clipboard/tray hygiene), cross-checked

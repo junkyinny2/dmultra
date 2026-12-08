@@ -415,3 +415,40 @@ test('lists every detected stream with the best quality first', () => {
   assert.deepEqual(labels.slice(0, 2), ['M3U8 - 1920x1080', 'M3U8 - 1280x720']);
   assert.ok(labels.includes('M4A - Audio'), 'the audio track is offered too');
 });
+
+test('uses mozInnerScreenX/Y in Firefox and Waterfox including cross-origin iframes', () => {
+  const video = {
+    paused: false,
+    ended: false,
+    readyState: 2,
+    videoWidth: 1280,
+    videoHeight: 720,
+    currentSrc: 'https://host.test/embed.mp4',
+    getBoundingClientRect: () => ({
+      left: 50,
+      top: 40,
+      right: 850,
+      bottom: 490,
+    }),
+  };
+  const harness = createClickHarness({ videos: [video] });
+  // Simulate a cross-origin iframe in Firefox/Waterfox where accessing
+  // window.parent throws, and a sidebar shifted the frame viewport.
+  Object.defineProperty(harness.window, 'parent', {
+    get() {
+      throw new Error('Permission denied to access property "frameElement"');
+    },
+  });
+  harness.window.mozInnerScreenX = 320;
+  harness.window.mozInnerScreenY = 140;
+  harness.context.addVideo(video.currentSrc, 'mp4', '');
+
+  const overlay = harness.sent
+    .filter(({ action }) => action === 'videoOverlay')
+    .pop();
+  assert.ok(overlay, 'overlay update is sent from a cross-origin Gecko frame');
+  assert.equal(overlay.x, 370);
+  assert.equal(overlay.y, 180);
+  assert.equal(overlay.w, 800);
+  assert.equal(overlay.h, 450);
+});

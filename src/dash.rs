@@ -44,6 +44,9 @@ struct Rep {
     /// `(number, time)` for every segment, already enumerated.
     segments: Vec<(u64, Option<u64>)>,
     start_number: u64,
+    /// Total media duration in seconds (from the segment timeline or the
+    /// template's fixed duration), used to estimate the download size.
+    duration_secs: f64,
 }
 
 impl Rep {
@@ -170,8 +173,18 @@ pub async fn run_dash(
     let _ = std::fs::create_dir_all(&tmp_dir);
     let video_tmp = tmp_dir.join(format!("video.{container_ext}"));
 
+    // Estimate the total transfer so progress can show a percentage: DASH
+    // segments carry no Content-Length for the whole file, so use media
+    // seconds × bandwidth for the video plus the separate audio rendition.
     if let Some(ui) = &ui {
-        ui.set_total(chosen.segments.len() as u64 * 1024);
+        ui.begin();
+        let mut est = estimate_total_bytes(chosen.bandwidth, chosen.duration_secs);
+        if let Some(a) = &audio {
+            est = est.saturating_add(estimate_total_bytes(a.bandwidth, a.duration_secs));
+        }
+        if est > 0 {
+            ui.set_total(est);
+        }
     }
     let mut total_written = match download_rep(
         &client, &chosen, &video_tmp, &auth_hdr, &referer_hdr, &cancel, ui.as_ref(),
@@ -374,6 +387,8 @@ fn parse_representations(mpd: &str, mpd_base: &url::Url) -> Vec<Rep> {
                     seg_duration,
                     duration,
                 );
+                let duration_secs =
+                    rep_duration_secs(timeline.as_deref(), timescale, seg_duration, segments.len());
                 reps.push(Rep {
                     id,
                     bandwidth,
@@ -385,6 +400,7 @@ fn parse_representations(mpd: &str, mpd_base: &url::Url) -> Vec<Rep> {
                     media,
                     segments,
                     start_number,
+                    duration_secs,
                 });
             }
             rep_rest = &rep_after[rep_end..];
@@ -627,6 +643,51 @@ fn ensure_mp4(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// Total media seconds for a representation: the sum of its
+/// `<SegmentTimeline>` entries when present, else `seg_duration /
+/// timescale × segment count`. 0 when neither is known.
+fn rep_duration_secs(
+    timeline: Option<&str>,
+    timescale: u64,
+    seg_duration: u64,
+    count: usize,
+) -> f64 {
+    if let Some(tl) = timeline {
+        let mut rest = tl;
+        let mut ticks = 0.0f64;
+        while let Some(pos) = rest.find("<S ") {
+            let s = &rest[pos..];
+            let end = s.find('>').map(|e| e + 1).unwrap_or(s.len());
+            let attrs = tag_attr_string(s);
+            let d = extract_attr(attrs, "d")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0);
+            let r = extract_attr(attrs, "r")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0);
+            ticks += d as f64 * ((r + 1).max(0)) as f64;
+            rest = &s[end.min(s.len())..];
+        }
+        if timescale > 0 && ticks > 0.0 {
+            return ticks / timescale as f64;
+        }
+    }
+    if timescale > 0 && seg_duration > 0 {
+        return (seg_duration as f64 / timescale as f64) * count as f64;
+    }
+    0.0
+}
+
+/// Estimated bytes for `duration_secs` of media at `bandwidth` bits/s.
+/// Returns 0 when either input is unknown, so callers can skip reporting.
+fn estimate_total_bytes(bandwidth: u64, duration_secs: f64) -> u64 {
+    if bandwidth == 0 || duration_secs <= 0.0 {
+        0
+    } else {
+        (duration_secs * bandwidth as f64 / 8.0) as u64
+    }
+}
+
 /// Download a representation (init + segments, in order) into `out_path`.
 async fn download_rep(
     client: &reqwest::Client,
@@ -687,6 +748,7 @@ mod tests {
             media: String::new(),
             segments: Vec::new(),
             start_number: 1,
+            duration_secs: 0.0,
         }
     }
 
@@ -730,6 +792,26 @@ mod tests {
     #[test]
     fn iso_duration_parses() {
         assert_eq!(parse_iso_duration("PT1H2M3.5S").unwrap(), 3723.5);
+    }
+
+    #[test]
+    fn rep_duration_from_timeline_and_fallback() {
+        // SegmentTimeline: 4-tick segments ×3 (r="2") + one more, timescale 1.
+        let tl = r#"<S t="0" d="4" r="2"/><S d="4"/>"#;
+        assert!((rep_duration_secs(Some(tl), 1, 0, 0) - 16.0).abs() < 1e-9);
+        // No timeline: seg_duration / timescale × segment count.
+        assert!((rep_duration_secs(None, 90000, 360000, 3) - 12.0).abs() < 1e-9);
+        // Nothing known → 0.
+        assert_eq!(rep_duration_secs(None, 0, 0, 5), 0.0);
+    }
+
+    #[test]
+    fn estimate_total_bytes_converts_duration_and_bandwidth() {
+        // 100 s at 1 Mbit/s = 12.5 MB.
+        assert_eq!(estimate_total_bytes(1_000_000, 100.0), 12_500_000);
+        // Unknown inputs yield 0 so callers skip reporting.
+        assert_eq!(estimate_total_bytes(0, 100.0), 0);
+        assert_eq!(estimate_total_bytes(1_000_000, 0.0), 0);
     }
 
     #[test]

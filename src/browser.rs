@@ -140,16 +140,19 @@ mod reg {
     }
 }
 
-const NM_REGISTRY_PATHS: [&str; 5] = [
+const CHROMIUM_NM_REGISTRY_PATHS: [&str; 3] = [
     r"Software\Google\Chrome\NativeMessagingHosts",
     r"Software\Chromium\NativeMessagingHosts",
     r"Software\Microsoft\Edge\NativeMessagingHosts",
-    // Firefox reads HKCU\Software\Mozilla\NativeMessagingHosts\<name>
-    // (one segment); the old "NativeMessaging\Hosts" split was never read.
+];
+
+const GECKO_NM_REGISTRY_PATHS: [&str; 2] = [
+    // Waterfox/Firefox on Windows read (see NativeManifests.sys.mjs in
+    // omni.ja): HKCU then HKLM at "Software\Mozilla\NativeMessagingHosts\<name>"
+    // with the default value = full path to the native-host manifest JSON.
     r"Software\Mozilla\NativeMessagingHosts",
-    // Firefox forks (Waterfox, etc.) use a vendor-specific key. Waterfox reads
-    // its own "Waterfox" tree, not Mozilla's, so the add-on could not reach the
-    // host while the manifest was registered only under Mozilla.
+    // Vendor-specific key kept for older forks; current Waterfox (Windows)
+    // does not read it, but it is harmless.
     r"Software\Waterfox\NativeMessagingHosts",
 ];
 
@@ -355,6 +358,9 @@ fn gecko_profile_paths(root: &std::path::Path, ini: &str) -> Vec<PathBuf> {
 /// package this binary embeds. Returns whether anything changed. The browser
 /// picks the new copy up at its next start.
 fn refresh_gecko_extension_copy(target: &std::path::Path, body: &[u8]) -> bool {
+    if !target.exists() {
+        return false;
+    }
     let same = std::fs::read(target)
         .map(|current| current == body)
         .unwrap_or(false);
@@ -415,15 +421,84 @@ fn build_zip(dir: &std::path::Path) -> Result<std::path::PathBuf> {
 // Install / uninstall
 // ---------------------------------------------------------------------------
 
-/// Install the native messaging host + extension files. Returns the
-/// extension directory (for the user to load in the browser).
-pub fn install() -> Result<PathBuf> {
+fn resolve_host_binary() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("resolve current exe")?;
     // Prefer the dedicated native messaging host binary when it is
     // deployed next to the main exe (console subsystem -> the browser
     // launches it directly, no cmd.exe wrapper).
     let nmh = exe_dir().join("dmultra-nmh.exe");
-    let host_binary = if nmh.exists() { nmh } else { exe };
+    Ok(if nmh.exists() { nmh } else { exe })
+}
+
+fn chromium_native_manifest_json(host_binary: &std::path::Path) -> String {
+    format!(
+        r#"{{
+  "name": "{NM_NAME}",
+  "description": "DM Ultra browser integration",
+  "path": {json_path},
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://{EXT_ID}/"]
+}}
+"#,
+        json_path = serde_json::to_string(&host_binary.display().to_string()).unwrap_or_default(),
+    )
+}
+
+/// Firefox/Waterfox native messaging manifest.
+///
+/// Gecko validates `NativeManifest` strictly against `native_manifest.json`
+/// (`Schemas.normalize`) and rejects `"allowed_origins"` as an unexpected
+/// property, so Firefox/Waterfox must point to a manifest carrying only
+/// `"allowed_extensions"`.
+fn gecko_native_manifest_json(host_binary: &std::path::Path) -> String {
+    format!(
+        r#"{{
+  "name": "{NM_NAME}",
+  "description": "DM Ultra browser integration",
+  "path": {json_path},
+  "type": "stdio",
+  "allowed_extensions": ["{GECKO_EXT_ID}"]
+}}
+"#,
+        json_path = serde_json::to_string(&host_binary.display().to_string()).unwrap_or_default(),
+    )
+}
+
+fn write_if_changed(path: &std::path::Path, content: &str) -> Result<bool> {
+    let same = std::fs::read(path)
+        .map(|current| current == content.as_bytes())
+        .unwrap_or(false);
+    if same {
+        return Ok(false);
+    }
+    std::fs::write(path, content.as_bytes())
+        .with_context(|| format!("write {}", path.display()))?;
+    Ok(true)
+}
+
+fn sync_native_manifests(host_binary: &std::path::Path) -> Result<()> {
+    let native = crate::state::state_dir().join("native");
+    std::fs::create_dir_all(&native).context("create native dir")?;
+    let chromium_path = native.join(format!("{NM_NAME}.json"));
+    let gecko_path = native.join(format!("{NM_NAME}.firefox.json"));
+    write_if_changed(&chromium_path, &chromium_native_manifest_json(host_binary))?;
+    write_if_changed(&gecko_path, &gecko_native_manifest_json(host_binary))?;
+
+    for base in CHROMIUM_NM_REGISTRY_PATHS {
+        reg::set(&format!(r"{base}\{NM_NAME}"), &chromium_path.display().to_string())
+            .with_context(|| format!("register {base}"))?;
+    }
+    for base in GECKO_NM_REGISTRY_PATHS {
+        reg::set(&format!(r"{base}\{NM_NAME}"), &gecko_path.display().to_string())
+            .with_context(|| format!("register {base}"))?;
+    }
+    Ok(())
+}
+
+/// Install the native messaging host + extension files. Returns the
+/// extension directory (for the user to load in the browser).
+pub fn install() -> Result<PathBuf> {
+    let host_binary = resolve_host_binary()?;
     let dir = extension_dir();
     std::fs::create_dir_all(&dir).context("create extension dir")?;
 
@@ -434,28 +509,9 @@ pub fn install() -> Result<PathBuf> {
     std::fs::write(dir.join("background.js"), BACKGROUND_JS)
         .context("write background script")?;
 
-    // Native messaging host manifest.
+    // Separate native messaging host manifests for Chromium and Gecko.
     let native = crate::state::state_dir().join("native");
-    std::fs::create_dir_all(&native).context("create native dir")?;
-    let hosts = format!(
-        r#"{{
-  "name": "{NM_NAME}",
-  "description": "DM Ultra browser integration",
-  "path": {json_path},
-  "type": "stdio",
-  "allowed_origins": ["chrome-extension://{EXT_ID}/"],
-  "allowed_extensions": ["{GECKO_EXT_ID}"]
-}}
-"#,
-        json_path = serde_json::to_string(&host_binary.display().to_string()).unwrap_or_default(),
-    );
-    let host_path = native.join(format!("{NM_NAME}.json"));
-    std::fs::write(&host_path, hosts).context("write host manifest")?;
-
-    for base in NM_REGISTRY_PATHS {
-        reg::set(&format!(r"{base}\{NM_NAME}"), &host_path.display().to_string())
-            .with_context(|| format!("register {base}"))?;
-    }
+    sync_native_manifests(&host_binary)?;
     // The browser launches the host inside an AppContainer sandbox, so
     // the host can only write to locations granting ALL APPLICATION
     // PACKAGES access. Grant that on the pending queue (and the native
@@ -597,6 +653,9 @@ pub fn sync_installed_extension_copies() -> usize {
     if !native_manifest.exists() {
         return 0;
     }
+    if let Ok(host_binary) = resolve_host_binary() {
+        let _ = sync_native_manifests(&host_binary);
+    }
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return 0;
     };
@@ -658,15 +717,16 @@ pub fn sync_installed_extension_copies() -> usize {
 
 /// Remove the native messaging registration and the extension files.
 pub fn uninstall() -> Result<()> {
-    for base in NM_REGISTRY_PATHS {
+    for base in CHROMIUM_NM_REGISTRY_PATHS {
+        let _ = reg::delete(&format!(r"{base}\{NM_NAME}"));
+    }
+    for base in GECKO_NM_REGISTRY_PATHS {
         let _ = reg::delete(&format!(r"{base}\{NM_NAME}"));
     }
     let _ = std::fs::remove_dir_all(extension_dir());
-    let _ = std::fs::remove_file(
-        crate::state::state_dir()
-            .join("native")
-            .join(format!("{NM_NAME}.json")),
-    );
+    let native = crate::state::state_dir().join("native");
+    let _ = std::fs::remove_file(native.join(format!("{NM_NAME}.json")));
+    let _ = std::fs::remove_file(native.join(format!("{NM_NAME}.firefox.json")));
     Ok(())
 }
 
@@ -2270,7 +2330,32 @@ const SWP_FRAMECHANGED: u32 = 0x0020;
 #[cfg(test)]
 mod tests {
     use super::wakeup::needs_taskbar_refresh;
-    use super::{capture_from_payload, is_pending_queue_name, manifest_firefox_json, manifest_json};
+    use super::{
+        capture_from_payload, chromium_native_manifest_json, gecko_native_manifest_json,
+        is_pending_queue_name, manifest_firefox_json, manifest_json, EXT_ID, GECKO_EXT_ID,
+    };
+
+    #[test]
+    fn native_manifests_keep_chromium_and_gecko_fields_separate() {
+        let host = std::path::Path::new(r"C:\dmultra\dmultra-nmh.exe");
+        let chromium: serde_json::Value =
+            serde_json::from_str(&chromium_native_manifest_json(host))
+                .expect("valid Chromium native manifest");
+        let gecko: serde_json::Value =
+            serde_json::from_str(&gecko_native_manifest_json(host))
+                .expect("valid Gecko native manifest");
+
+        assert!(chromium.get("allowed_origins").is_some());
+        assert!(chromium.get("allowed_extensions").is_none());
+        assert_eq!(
+            chromium["allowed_origins"][0],
+            format!("chrome-extension://{EXT_ID}/")
+        );
+
+        // Firefox/Waterfox reject `allowed_origins` under NativeManifest schema.
+        assert!(gecko.get("allowed_origins").is_none());
+        assert_eq!(gecko["allowed_extensions"][0], GECKO_EXT_ID);
+    }
 
     #[test]
     fn generated_extension_manifests_use_the_application_version() {

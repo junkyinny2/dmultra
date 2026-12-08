@@ -11,8 +11,15 @@
 //!
 //! Visibility rules (important):
 //!   - The overlay only ever shows over a video that is playing in a web
-//!     browser: the foreground window must belong to a known browser
-//!     process and must still contain the reported video rectangle.
+//!     browser: the window physically on top of the video must belong to a
+//!     known browser process. When another program covers the video (or the
+//!     browser is minimized / behind other windows) the overlay hides - it
+//!     never floats over unrelated apps or screens.
+//!   - The pill auto-hides until hovered: idle it is fully transparent and
+//!     click-through (`WS_EX_TRANSPARENT` + alpha 0), so it covers nothing
+//!     and blocks no video clicks; moving the cursor into its rectangle
+//!     wakes it (alpha 230, clickable), leaving re-hides it. An open
+//!     dropdown always keeps it visible.
 //!   - The reported geometry must be plausible; stale or zeroed
 //!     coordinates are rejected instead of being clamped to (0, 0).
 //!   - The extension heartbeat must be fresh. When updates stop (video
@@ -142,8 +149,9 @@ impl Default for OverlayState {
 
 /// IDM-style "Download this video" panel. The button is a labelled pill -
 /// download glyph, the words "Download this video" and a dropdown chevron -
-/// so the option is unmistakably visible over the video. The expanded menu
-/// shows a preview frame, the page title and one row per stream.
+/// so the option is unmistakably visible over the video. Clicking it opens a
+/// dropdown box under the pill with a preview frame, the page title and one
+/// row per stream (resolution + bitrate); clicking a row starts that stream.
 const BTN_W: i32 = 190;
 const BTN_H: i32 = 32;
 const MENU_W: i32 = 420;
@@ -169,6 +177,17 @@ const STALE_AFTER: Duration = Duration::from_millis(6000);
 const HIDE_GRACE: Duration = Duration::from_millis(700);
 /// How often the overlay thread re-checks freshness and the foreground app.
 const TIMER_MS: u32 = 250;
+/// Auto-hide alphas: an idle pill is fully transparent, an engaged one uses
+/// the semi-transparency it always had.
+const ACTIVE_ALPHA: u8 = 230;
+const IDLE_ALPHA: u8 = 0;
+/// Cursor polling interval while the pill is hidden (fast enough to feel
+/// instant) versus while it is shown (the ordinary freshness tick).
+const IDLE_POLL_MS: u32 = 80;
+const ACTIVE_POLL_MS: u32 = TIMER_MS;
+/// Grace before the overlay is hidden after the video stops being visible on
+/// screen, so Alt-Tab / snap-layout transitions cannot make it blink.
+const OCCLUDE_GRACE: Duration = Duration::from_millis(600);
 
 const COLOR_BTN_FACE: u32 = 0x00A94F1A; // #1A4FAC in BGR
 const COLOR_BTN_FACE_HOVER: u32 = 0x00D96325; // #2563D9 in BGR
@@ -251,6 +270,14 @@ extern "system" {
     fn GetForegroundWindow() -> isize;
     fn WindowFromPoint(pt: POINT) -> isize;
     fn IsWindowVisible(hwnd: isize) -> i32;
+    fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+    fn SetTimer(
+        hwnd: isize,
+        n_id_event: usize,
+        u_elapse: u32,
+        lp_timer_func: *const core::ffi::c_void,
+    ) -> usize;
     fn EnumWindows(lp_enum_func: extern "system" fn(isize, isize) -> i32, l_param: isize) -> i32;
     fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
     fn GetClassNameW(hwnd: isize, lp_class_name: *mut u16, n_max_count: i32) -> i32;
@@ -448,10 +475,19 @@ const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOZORDER: u32 = 0x0004;
 const SWP_SHOWWINDOW: u32 = 0x0040;
+const SWP_FRAMECHANGED: u32 = 0x0020;
+/// Window-long index of the extended style bits (GWL_EXSTYLE).
+const GWL_EXSTYLE: i32 = -20;
 const HWND_TOPMOST: isize = -1;
+const LWA_COLORKEY: u32 = 0x0000_0001;
 const LWA_ALPHA: u32 = 0x0000_0002;
+/// Pixels painted with this exact colour render fully transparent (colour-key
+/// layering). Used for the strip left of the pill when the menu is open, so it
+/// shows the video through instead of stale pixels from the old layout.
+const COLOR_KEY_TRANSPARENT: u32 = 0x00FF_00FF; // RGB(255,0,255) as COLORREF (BGR order)
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
 const SM_XVIRTUALSCREEN: i32 = 76;
@@ -518,6 +554,14 @@ fn ui_font(bold: bool) -> isize {
 static OVERLAY_STATE: std::sync::OnceLock<Arc<OverlayState>> = std::sync::OnceLock::new();
 static HOVERED: AtomicBool = AtomicBool::new(false);
 static HOVERED_MENU_ITEM: AtomicI32 = AtomicI32::new(-1);
+/// True while the pill is in its auto-hidden state: fully transparent and
+/// click-through (`WS_EX_TRANSPARENT` + alpha 0). It keeps its position and
+/// size, so waking it on hover is just a style + alpha flip.
+static IDLE: AtomicBool = AtomicBool::new(true);
+/// When the video first stopped being visible on screen. The overlay keeps
+/// showing for `OCCLUDE_GRACE` afterwards so transient states (Alt-Tab,
+/// snap-layout assist) cannot make it blink.
+static OCCLUDED_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 /// Last heartbeat modification time we parsed (nanoseconds since the epoch).
 /// The GUI acts only on a changed `overlay.json` (D-012); re-parsing an
 /// unchanged file every frame used to spam `OVERLAY ignored update` and
@@ -1138,13 +1182,12 @@ fn feed_is_fresh(st: &OverlayState) -> bool {
         .unwrap_or(false)
 }
 
-/// The overlay is shown whenever a playing video heartbeat is fresh and the
-/// reported rectangle is on screen. Earlier versions also required the browser
-/// to be the focused/visible window on top, which repeatedly made the button
-/// vanish (multi-app desktops, editors covering the browser, tray). The
-/// extension already stops the heartbeat when the video pauses/ends, the tab is
-/// hidden, or the page unloads, so a fresh feed is enough to show it - and
-/// `update_overlay` still rejects nonsensical geometry.
+/// The overlay is shown only while the video is actually on screen inside a
+/// browser window: a fresh heartbeat AND `video_screen_active` (a browser is
+/// the window physically on top of the video). Another program covering the
+/// video, a minimized browser or a stale feed hides the button - it must never
+/// float over unrelated apps or screens. `OCCLUDE_GRACE` keeps Alt-Tab /
+/// snap-layout transitions from making it blink.
 fn should_show(st: &OverlayState) -> bool {
     if !st.visible.load(Ordering::Relaxed) {
         return false;
@@ -1153,14 +1196,30 @@ fn should_show(st: &OverlayState) -> bool {
         st.visible.store(false, Ordering::Relaxed);
         return false;
     }
-    true
+    if video_screen_active(st) {
+        if let Ok(mut g) = OCCLUDED_SINCE.lock() {
+            *g = None;
+        }
+        return true;
+    }
+    let mut g = OCCLUDED_SINCE.lock().unwrap();
+    match *g {
+        Some(since) => since.elapsed() < OCCLUDE_GRACE,
+        None => {
+            *g = Some(Instant::now());
+            true
+        }
+    }
 }
 
-/// True when the video is visible within a browser window. Focus is not
-/// required: the button is shown over the video whenever the window physically
-/// on top of the video belongs to a browser (respecting occlusion), so it works
-/// when another window (e.g. a terminal on a second monitor) has keyboard focus.
-fn foreground_is_browser_window(st: &OverlayState) -> bool {
+/// True when the video is actually visible on screen inside a browser window.
+/// Focus is not required: the button is shown over the video whenever the
+/// window physically on top of the video belongs to a browser (respecting
+/// occlusion), so it works when another window (e.g. a terminal on a second
+/// monitor) has keyboard focus. There is deliberately NO fallback that shows
+/// the button just because some browser window exists somewhere - that
+/// fallback used to pin the panel on top of every app and screen.
+fn video_screen_active(st: &OverlayState) -> bool {
     unsafe {
         let vx = st.x.load(Ordering::Relaxed);
         let vy = st.y.load(Ordering::Relaxed);
@@ -1206,60 +1265,15 @@ fn foreground_is_browser_window(st: &OverlayState) -> bool {
                 return true;
             }
         }
-        // Final fallback: any visible browser window whose rectangle still
-        // contains the video. This keeps the button on the video even when the
-        // video is partly covered by another window (e.g. the editor/terminal
-        // that has focus), which is the common "the box isn't showing" case.
-        if visible_browser_contains(vx, vy, vw, vh) {
-            return true;
-        }
+        // No "any browser window exists" fallback here on purpose: when the
+        // sampling above found no browser on top of the video, another program
+        // covers it (or the browser is gone) and the button must hide.
         fg_diag(&format!(
             "video {vx},{vy} {vw}x{vh} not visible within a browser; fg_exe={:?}",
             window_exe_name(fg)
         ));
         false
     }
-}
-
-struct BrowserProbe {
-    vx: i32,
-    vy: i32,
-    vw: i32,
-    vh: i32,
-    found: bool,
-}
-
-extern "system" fn probe_browser_window(hwnd: isize, lparam: isize) -> i32 {
-    unsafe {
-        let probe = &mut *(lparam as *mut BrowserProbe);
-        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
-            return 1;
-        }
-        if !window_is_browser(hwnd) {
-            return 1;
-        }
-        let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        if GetWindowRect(hwnd, &mut wr) == 0 {
-            return 1;
-        }
-        let ix = (probe.vx + probe.vw).min(wr.right) - probe.vx.max(wr.left);
-        let iy = (probe.vy + probe.vh).min(wr.bottom) - probe.vy.max(wr.top);
-        if ix > 0 && iy > 0 {
-            probe.found = true;
-            return 0; // stop enumeration
-        }
-    }
-    1
-}
-
-/// True when some visible (non-minimized) browser window's rectangle contains
-/// part of the reported video rectangle.
-fn visible_browser_contains(vx: i32, vy: i32, vw: i32, vh: i32) -> bool {
-    let mut probe = BrowserProbe { vx, vy, vw, vh, found: false };
-    unsafe {
-        EnumWindows(probe_browser_window, &mut probe as *mut BrowserProbe as isize);
-    }
-    probe.found
 }
 
 fn window_is_browser(hwnd: isize) -> bool {
@@ -1354,13 +1368,88 @@ fn hide_window(hwnd: isize) {
     }
 }
 
+/// True while the cursor is inside the overlay window's rectangle. The idle
+/// pill is click-through (`WS_EX_TRANSPARENT`), so it never receives mouse
+/// messages; the only way to wake it is to poll the cursor position.
+fn cursor_in_overlay(hwnd: isize, st: &OverlayState) -> bool {
+    let w = st.last_w.load(Ordering::Relaxed);
+    let h = st.last_h.load(Ordering::Relaxed);
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return false;
+        }
+        let mut local = pt;
+        if ScreenToClient(hwnd, &mut local) == 0 {
+            return false;
+        }
+        local.x >= 0 && local.y >= 0 && local.x < w && local.y < h
+    }
+}
+
+/// Switch the pill between its auto-hidden state (alpha 0 + `WS_EX_TRANSPARENT`,
+/// so it covers nothing and blocks no video clicks) and the engaged state
+/// (fully painted, clickable). The window keeps its position and size in both
+/// states, so waking it is just a style + alpha flip - no reposition, no
+/// flicker. The cursor poll rate follows the state: fast while hidden so the
+/// pill appears instantly, ordinary while shown.
+fn set_engaged(hwnd: isize, engaged: bool) {
+    let was_idle = IDLE.load(Ordering::Relaxed);
+    if !engaged == was_idle {
+        return; // already in the requested state
+    }
+    IDLE.store(!engaged, Ordering::Relaxed);
+    unsafe {
+        let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if engaged {
+            ex &= !WS_EX_TRANSPARENT;
+        } else {
+            ex |= WS_EX_TRANSPARENT;
+            HOVERED.store(false, Ordering::Relaxed);
+            HOVERED_MENU_ITEM.store(-1, Ordering::Relaxed);
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
+        let alpha = if engaged { ACTIVE_ALPHA } else { IDLE_ALPHA };
+        SetLayeredWindowAttributes(
+            hwnd,
+            COLOR_KEY_TRANSPARENT,
+            alpha,
+            LWA_ALPHA | LWA_COLORKEY,
+        );
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+        SetTimer(
+            hwnd,
+            1,
+            if engaged { ACTIVE_POLL_MS } else { IDLE_POLL_MS },
+            std::ptr::null(),
+        );
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
+}
+
 /// Re-evaluate visibility and only touch the window when something
 /// actually changed (prevents the repaint/ShowWindow flicker).
 fn refresh_window(hwnd: isize, force_paint: bool) {
     let st = state();
     if should_show(st) {
         reposition_window(hwnd, force_paint);
+        // Auto-hide: the pill only appears while the cursor is over it (or the
+        // dropdown is open); otherwise it stays transparent and click-through.
+        let engaged = st.menu_open.load(Ordering::Relaxed) || cursor_in_overlay(hwnd, st);
+        set_engaged(hwnd, engaged);
     } else {
+        IDLE.store(true, Ordering::Relaxed);
         hide_window(hwnd);
     }
 }
@@ -1498,6 +1587,11 @@ unsafe extern "system" fn overlay_wndproc(
         WM_MOUSELEAVE => {
             HOVERED.store(false, Ordering::Relaxed);
             HOVERED_MENU_ITEM.store(-1, Ordering::Relaxed);
+            // Auto-hide: leaving the pill hides it again at once (unless the
+            // dropdown is open, which keeps the panel alive).
+            if !st.menu_open.load(Ordering::Relaxed) {
+                set_engaged(hwnd, false);
+            }
             unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
             0
         }
@@ -1515,7 +1609,9 @@ unsafe extern "system" fn overlay_wndproc(
                     reposition_window(hwnd, true);
                 }
             } else {
-                if x < BTN_W && y < BTN_H {
+                if y < BTN_H {
+                    // The whole pill opens the dropdown box under it; nothing
+                    // is downloaded until a quality row is picked there.
                     let rows = st.qualities.lock().unwrap().len().min(MAX_MENU_ITEMS);
                     st.menu_open.store(true, Ordering::Relaxed);
                     crate::logfile::log("OVERLAY", &format!("menu open: {rows} streams"));
@@ -1701,6 +1797,19 @@ fn paint_window(hwnd: isize, st: &OverlayState) {
         let win_w = if menu_open { MENU_W } else { BTN_W };
         let btn_left = win_w - BTN_W;
         let btn_right = win_w;
+
+        // When the menu is open the window grows leftward over the video and
+        // the pill sits at the right edge. The leftover top-left strip is never
+        // covered by other paints, so fill it with the colour-key colour to make
+        // it fully transparent instead of showing stale pixels from the previous
+        // (narrower) layout - that ghost was the redundant "Download this video"
+        // box appearing next to the real button.
+        if menu_open && btn_left > 0 {
+            let key_brush = CreateSolidBrush(COLOR_KEY_TRANSPARENT);
+            let key_rc = RECT { left: 0, top: 0, right: btn_left, bottom: BTN_H };
+            FillRect(hdc, &key_rc, key_brush);
+            DeleteObject(key_brush);
+        }
 
         // Draw button face.
         let face_color = if HOVERED.load(Ordering::Relaxed) {
@@ -1974,10 +2083,11 @@ fn spawn_overlay_thread() {
                 return;
             }
 
-            // Create initially hidden.
+            // Create initially hidden, in the auto-hidden state: click-through
+            // until the cursor hovers the pill.
             let st = state();
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                 class_name.as_ptr(),
                 window_name.as_ptr(),
                 WS_POPUP,
@@ -1991,15 +2101,17 @@ fn spawn_overlay_thread() {
             }
             st.hwnd.store(hwnd as i32, Ordering::Relaxed);
 
-            // Set semi-transparency for a modern look.
-            let _ = SetLayeredWindowAttributes(hwnd, 0, 230, LWA_ALPHA);
+            // Start fully transparent (auto-hide); `set_engaged` raises it to
+            // ACTIVE_ALPHA while the cursor is over the pill.
+            let _ = SetLayeredWindowAttributes(
+                hwnd,
+                COLOR_KEY_TRANSPARENT,
+                IDLE_ALPHA,
+                LWA_ALPHA | LWA_COLORKEY,
+            );
 
-            // Timer to periodically re-check visibility and reposition.
-            // Note: we use a WM_TIMER via SetTimer which is in user32.
-            #[link(name = "user32")]
-            extern "system" {
-                fn SetTimer(hwnd: isize, n_id_event: usize, u_elapse: u32, lp_timer_func: *const core::ffi::c_void) -> usize;
-            }
+            // Timer to periodically re-check visibility, reposition and poll
+            // the cursor for the auto-hide (SetTimer is in user32).
             SetTimer(hwnd, 1, TIMER_MS, std::ptr::null());
 
             // Only show now if the data is fresh AND a browser is in front.

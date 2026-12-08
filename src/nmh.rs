@@ -173,6 +173,12 @@ fn main() {
                     }
                 }
             }
+            // The GUI process is what actually draws the floating overlay
+            // window (it polls this file). If it isn't running, nobody reads
+            // overlay.json and no button ever appears — so make sure it's up.
+            if action == "videoOverlay" {
+                ensure_gui_running();
+            }
             let reply = br#"{"ok":true}"#;
             let _ = stdout.write_all(&(reply.len() as u32).to_le_bytes());
             let _ = stdout.write_all(reply);

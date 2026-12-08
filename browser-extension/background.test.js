@@ -80,7 +80,7 @@ test('parses an HLS master playlist in the service worker and replies with varia
   assert.equal(fetchCalls[0].credentials, 'include', 'cookies are offered first');
 });
 
-test('recreates context menus cleanly on every extension install or update', () => {
+test('recreates context menus cleanly on every extension install, startup, or update', () => {
   const listeners = {};
   const menus = new Map();
   let clearCount = 0;
@@ -90,6 +90,11 @@ test('recreates context menus cleanly on every extension install or update', () 
     onInstalled: {
       addListener(listener) {
         listeners.installed = listener;
+      },
+    },
+    onStartup: {
+      addListener(listener) {
+        listeners.startup = listener;
       },
     },
   };
@@ -124,7 +129,7 @@ test('recreates context menus cleanly on every extension install or update', () 
 
   vm.runInNewContext(source, { chrome, console, Map, Set });
   listeners.installed();
-  listeners.installed();
+  listeners.startup();
 
   assert.equal(clearCount, 2);
   assert.deepEqual([...menus.keys()], [
