@@ -7,6 +7,12 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
+- 2026-12-08 overlay (v0.092): fixed the v0.091 regression where the "Download this
+  video" pill never appeared in Waterfox/Firefox - the occlusion gating had deleted
+  the `visible_browser_contains()` fallback, so a heartbeat was rejected whenever a
+  non-browser window (e.g. the terminal) sat over or near the video rect; the
+  fallback is restored (any visible browser window whose rect contains the video),
+  the sample points grew from 3 to 5, and auto-hide-until-hovered still works.
 - 2026-12-07 overlay (v0.091): the "Download this video" pill no longer floats over
   other programs or screens - `should_show` now requires the video to be physically
   on top inside a browser window (the occlusion check is wired back in and the
@@ -32,6 +38,7 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 | Version | Status | Headline |
 |---|---|---|
+| v0.092 | tagged + zip | Fixed the v0.091 regression: the "Download this video" pill never appeared in Waterfox/Firefox because the occlusion gating deleted the `visible_browser_contains()` fallback - any heartbeat was rejected while a non-browser window (the terminal) sat over or near the video rect (`hidden: video ... not visible within a browser; fg_exe=Some("opencode.exe")` in the log). The fallback is restored (any visible, non-iconic browser window whose rect contains the video), sample points grew 3 -> 5, and the v0.091 auto-hide-until-hovered behaviour is unchanged. Rust 66/66, ext 18/18; Waterfox's installed xpi verified byte-identical to the embedded 0.28.9 package. |
 | v0.090 | tagged + zip | The Waterfox/Firefox extension copy now self-updates exactly like Chrome's: `sync_installed_extension_copies` also parses `%APPDATA%\Mozilla\Firefox` and `%APPDATA%\Waterfox` `profiles.ini` and rewrites each profile's installed `dmultra@dmultra.local.xpi` from the binary's embedded MV2 package when it differs, so a DM Ultra release can never leave Waterfox/Firefox running older scripts (the staleness that made Chrome's copy self-heal in v0.083, D-029). Proven: a deliberately staled Waterfox xpi was refreshed by `dmultra browser` and came back byte-identical to the fresh build. Package 0.28.8; Rust 61/61 (2 new profiles.ini tests), ext 17/17. |
 | v0.089 | tagged + zip | HLS AES-128 encrypted segments download (key cache, concurrent fetch/decrypt/append, new `aes` crate); DASH rewritten with a real manifest parser (BaseURL, representations, `$Number$`/`$Time$` templates, segment timelines); the overlay heartbeat now survives tray minimisation (dedicated poller thread) and hit-tests the real browser window; the extension detects MSE/blob players via Resource Timing, click links queue through the panel, and a `dmDebug` channel logs content-script state to `pending\dm-debug.log`; Firefox/Waterfox NM registry paths fixed. Rust 59/59 (was 45), ext 17/17. |
 | v0.088 | tagged | `background.js` no longer forwards overlay heartbeats as auto-downloads; the overlay shows the full quality list and waits for a row click. |

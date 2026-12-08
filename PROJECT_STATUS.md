@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-07 12:15 - v0.091: overlay pill occlusion-gated (hides when another program covers the video) + auto-hides until hovered (D-034) [git 75e9aec master, dirty=14, VERSION 0.091]
+Last checkpoint: 2026-12-08 13:55 - v0.092 released: fixed v0.091 regression (Waterfox/Firefox overlay never appeared - restored visible_browser_contains fallback, 5 sample points); tagged v0.092, pushed to origin [git fcf96df master, VERSION 0.092]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -262,6 +262,8 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-08 13:55 | git fcf96df master dirty=0 | v0.092 released: fixed v0.091 regression (Waterfox/Firefox overlay never appeared - restored visible_browser_contains fallback, 5 sample points); rust 66/66 ext 18/18; deployed + tagged + pushed
+- 2026-12-08 13:29 | git 86ca40c master dirty=1 | v0.091 released: overlay pill occlusion-gated + auto-hides until hovered (D-034); tagged v0.091, pushed to origin, zip created
 - 2026-12-07 12:15 | git 75e9aec master dirty=14 | v0.091: overlay pill occlusion-gated (hides when another program covers the video) + auto-hides until hovered (D-034)
 - 2026-12-05 14:53 | git 0ca96b8 master dirty=2 | FEATURES.md: source-grounded feature list for v0.090 (engine, media, browser integration, UI); docs-only, no code changes
 - 2026-12-04 21:39 | git a831a6f master dirty=1 | v0.090: Waterfox/Firefox extension copies self-update like Chrome's (profiles.ini scan + .xpi refresh from the embedded MV2 package); rust 61/61 ext 17/17; deployed + tagged + zipped
@@ -281,7 +283,6 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
 - 2026-11-19 20:24 | git 88191aa master dirty=0 | v0.077 released: a taskbar-button click on a parked main window shows it again (D-023); test-single-instance.ps1 and test-window-drag-profile.ps1 proven wrong rather than the app and fixed; every suite re-measured green on the deployed 0.077; tagged, pushed and zipped
 - 2026-11-19 17:41 | git 98b35cd master dirty=8 | the three stale GUI scripts now assert the D-007 park contract (13/13, 6/6, exit 0) and checkpoint.ps1 gained a test mode (cargo + node + drag green in 14 s, drag median 0.1 ms)
 - 2026-11-19 15:41 | git 6162660 master dirty=4 | drag-profile harness hardened (SwitchToThisWindow escalation + throws when the drag never engaged); re-measured on the shipped v0.076: 40 drag frames at 0.2 ms, idle median 0.3 ms
-- 2026-11-19 15:26 | git 74ad8ad master dirty=5 | v0.076 released: cached window sweep + drag fast path (402 ms -> 0.6 ms/frame), double-click via GetDoubleClickTime, drag-profile harness proven
 <!-- CHECKPOINT:END -->
 
 
