@@ -1252,6 +1252,8 @@ fn video_screen_active(st: &OverlayState) -> bool {
             (vx + vw / 2, vy + vh / 2),
             (vx + (vw * 3) / 4, vy + vh / 2),
             (vx + vw / 2, vy + vh / 4),
+            (vx + vw / 4, vy + vh / 2),
+            (vx + vw / 2, vy + (vh * 3) / 4),
         ];
         for (px, py) in samples {
             let h = WindowFromPoint(POINT { x: px, y: py });
@@ -1265,6 +1267,14 @@ fn video_screen_active(st: &OverlayState) -> bool {
                 return true;
             }
         }
+
+        // Fallback: check if any visible browser window contains the video rect.
+        // This handles cases where the browser is visible but not at the exact
+        // sample points (e.g., the video is in a corner of the browser window).
+        if visible_browser_contains(vx, vy, vw, vh) {
+            return true;
+        }
+
         // No "any browser window exists" fallback here on purpose: when the
         // sampling above found no browser on top of the video, another program
         // covers it (or the browser is gone) and the button must hide.
@@ -1274,6 +1284,49 @@ fn video_screen_active(st: &OverlayState) -> bool {
         ));
         false
     }
+}
+
+/// Check if any visible browser window's rectangle contains the video rect.
+/// This is a fallback for when the sample points don't hit the browser but
+/// the browser is still visible and showing the video.
+fn visible_browser_contains(vx: i32, vy: i32, vw: i32, vh: i32) -> bool {
+    struct BrowserProbe {
+        vx: i32,
+        vy: i32,
+        vw: i32,
+        vh: i32,
+        found: bool,
+    }
+
+    extern "system" fn probe_browser_window(hwnd: isize, lparam: isize) -> i32 {
+        unsafe {
+            let probe = &mut *(lparam as *mut BrowserProbe);
+            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                return 1; // continue enumeration
+            }
+            if !window_is_browser(hwnd) {
+                return 1; // continue enumeration
+            }
+            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut wr) == 0 {
+                return 1; // continue enumeration
+            }
+            // Check if the browser window contains a meaningful part of the video.
+            let ix = (probe.vx + probe.vw).min(wr.right) - probe.vx.max(wr.left);
+            let iy = (probe.vy + probe.vh).min(wr.bottom) - probe.vy.max(wr.top);
+            if ix > 0 && iy > 0 {
+                probe.found = true;
+                return 0; // stop enumeration
+            }
+            1 // continue enumeration
+        }
+    }
+
+    let mut probe = BrowserProbe { vx, vy, vw, vh, found: false };
+    unsafe {
+        EnumWindows(probe_browser_window, &mut probe as *mut BrowserProbe as isize);
+    }
+    probe.found
 }
 
 fn window_is_browser(hwnd: isize) -> bool {
