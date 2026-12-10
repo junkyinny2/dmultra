@@ -6,12 +6,13 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
 
-function createClickHarness({ documentElement = {}, videos = [] } = {}) {
+function createClickHarness({ documentElement = {}, videos = [], dmultraLoaded = false } = {}) {
   let clickHandler;
   const sent = [];
   const fetchCalls = [];
   const intervals = [];
   const documentHandlers = new Map();
+  const runtimeListeners = [];
   let observedRoot;
   const fetch = async (url) => {
     fetchCalls.push(url);
@@ -59,11 +60,14 @@ function createClickHarness({ documentElement = {}, videos = [] } = {}) {
       runtime: {
         sendMessage: (message) => {
           // The content script's dmDebug channel fires at load time (and from
-          // every overlay refresh). Tests assert on the overlay/parse protocol,
-          // so debug pings are not recorded here.
-          if (message && message.action !== 'dmDebug') sent.push(message);
+          // every overlay refresh), and it pings for DM Ultra liveness on load
+          // and every 10 s. Tests assert on the overlay/parse protocol, so those
+          // housekeeping pings are not recorded here.
+          if (message && message.action !== 'dmDebug' && message.action !== 'dmultraState?') {
+            sent.push(message);
+          }
         },
-        onMessage: { addListener() {} },
+        onMessage: { addListener(listener) { runtimeListeners.push(listener); } },
       },
     },
     MutationObserver,
@@ -86,6 +90,15 @@ function createClickHarness({ documentElement = {}, videos = [] } = {}) {
   context.XMLHttpRequest.prototype.open = function () {};
   vm.runInNewContext(source, context);
 
+  // Push a DM Ultra liveness state into the content script (as the background
+  // would). Every runtime listener receives it; only the liveness listener acts.
+  function setDmultraLoaded(loaded) {
+    for (const listener of runtimeListeners) {
+      listener({ action: 'dmultraState', loaded });
+    }
+  }
+  if (dmultraLoaded) setDmultraLoaded(true);
+
   return {
     sent,
     fetchCalls,
@@ -94,6 +107,7 @@ function createClickHarness({ documentElement = {}, videos = [] } = {}) {
     document,
     context,
     documentHandlers,
+    setDmultraLoaded,
     get observedRoot() { return observedRoot; },
     click({ anchor, target = anchor, path = [anchor, document], ...modifiers }) {
       let prevented = false;
@@ -126,7 +140,7 @@ function anchor(href, download = '', hasDownload = false) {
 }
 
 test('intercepts encoded file links inside composed event paths', () => {
-  const harness = createClickHarness();
+  const harness = createClickHarness({ dmultraLoaded: true });
   const link = anchor('https://host.test/files/archive%2Ezip?token=abc');
   const host = { nodeType: 1 };
   assert.equal(harness.click({ anchor: link, target: host, path: [link, host] }), true);
@@ -134,7 +148,7 @@ test('intercepts encoded file links inside composed event paths', () => {
 });
 
 test('intercepts file links whose name is in the query string', () => {
-  const harness = createClickHarness();
+  const harness = createClickHarness({ dmultraLoaded: true });
   const link = anchor('https://host.test/get?id=42&filename=archive.zip');
   assert.equal(harness.click({ anchor: link }), true);
   assert.equal(harness.sent[0].url, link.href);
@@ -145,6 +159,24 @@ test('leaves ordinary web navigation alone', () => {
   const link = anchor('https://host.test/about');
   assert.equal(harness.click({ anchor: link }), false);
   assert.equal(harness.sent.length, 0);
+});
+
+test('lets the browser download normally when DM Ultra is not running', () => {
+  // dmultraLoaded defaults to false: the GUI is not up, so a download-link click
+  // must NOT be intercepted - the browser handles the download itself.
+  const harness = createClickHarness();
+  const link = anchor('https://host.test/files/archive.zip');
+  assert.equal(harness.click({ anchor: link }), false, 'the click is not prevented');
+  assert.equal(harness.sent.length, 0, 'nothing is handed to DM Ultra');
+});
+
+test('takes a download over once DM Ultra starts running', () => {
+  const harness = createClickHarness();
+  const link = anchor('https://host.test/files/archive.zip');
+  assert.equal(harness.click({ anchor: link }), false, 'not intercepted while DM Ultra is down');
+  harness.setDmultraLoaded(true);
+  assert.equal(harness.click({ anchor: link }), true, 'intercepted once DM Ultra is up');
+  assert.equal(harness.sent[0].url, link.href);
 });
 
 test('hands manifest URLs to the service worker instead of fetching them locally', async () => {

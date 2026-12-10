@@ -132,6 +132,17 @@ fn main() {
         // treats numeric queue files as downloads, so it can never consume
         // this control file as a download request.
         let action = msg.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        // Liveness probe: the extension asks whether the DM Ultra GUI is
+        // running so it can decide whether to take a download over or leave the
+        // click alone and let the browser download the file normally. Reply with
+        // the GUI state and nothing else - no pending file, no auto-launch.
+        if action == "probe" {
+            let reply = format!("{{\"ok\":true,\"guiRunning\":{}}}", gui_running());
+            let _ = stdout.write_all(&(reply.len() as u32).to_le_bytes());
+            let _ = stdout.write_all(reply.as_bytes());
+            let _ = stdout.flush();
+            continue;
+        }
         if action == "dmDebug" {
             // Extension diagnostic: append the message to a debug log so the
             // content-script state (video rect, detected URLs, resource-timing

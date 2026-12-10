@@ -155,6 +155,24 @@ function forwardBatch(urls) {
   } catch(e) {}
 }
 
+// ---------------------------------------------------------------------------
+// DM Ultra liveness. The click handler below only takes a download over when
+// the DM Ultra GUI is actually running; otherwise the click is left alone so
+// the browser downloads the file normally. The background probes the native
+// host and pushes the result here (on load and every 10 s).
+// ---------------------------------------------------------------------------
+let dmultraLoaded = false;
+function requestDmultraState() {
+  try {
+    chrome.runtime.sendMessage({ action: 'dmultraState?' }, () => { void chrome.runtime.lastError; });
+  } catch (e) {}
+}
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.action === 'dmultraState') { dmultraLoaded = !!msg.loaded; }
+});
+requestDmultraState();
+setInterval(requestDmultraState, 10000);
+
 // Click interception for downloadable links.
 document.addEventListener('click', (e) => {
   if (e.button !== 0) return;
@@ -172,8 +190,12 @@ document.addEventListener('click', (e) => {
   if (!/^https?:/i.test(url)) return;
   const name = (a.getAttribute('download') || '').trim();
   if (isDownloadLink(a, url)) {
-    e.preventDefault(); e.stopPropagation();
-    forward(url, name);
+    if (dmultraLoaded) {
+      e.preventDefault(); e.stopPropagation();
+      forward(url, name);
+    }
+    // DM Ultra is not running: leave the click alone so the browser downloads
+    // the file normally instead of the download being swallowed.
   }
 }, true);
 

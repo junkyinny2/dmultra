@@ -283,3 +283,44 @@ test('offers every playlist for a tab so all HLS variants are discovered', () =>
     'https://cdn.test/master.m3u8',
   ]);
 });
+
+test('reports whether DM Ultra is running so pages can fall back to browser downloads', () => {
+  const messageListeners = [];
+  const pageMessages = [];
+  let guiRunning = true;
+  const chrome = {
+    runtime: {
+      lastError: null,
+      onMessage: { addListener(listener) { messageListeners.push(listener); } },
+      onInstalled: { addListener() {} },
+      sendNativeMessage(_host, message, callback) {
+        assert.equal(message.action, 'probe', 'the liveness ping is a probe');
+        callback({ ok: true, guiRunning });
+      },
+    },
+    contextMenus: {
+      onClicked: { addListener() {} },
+      removeAll(callback) { callback(); },
+      create(_menu, callback) { callback(); },
+    },
+    tabs: {
+      sendMessage(_tabId, message) { pageMessages.push(message); },
+      query(_info, callback) { callback([{ id: 5 }]); },
+      onRemoved: { addListener() {} },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener() {} },
+      onResponseStarted: { addListener() {} },
+    },
+  };
+
+  vm.runInNewContext(source, { chrome, console, Map, Set });
+  // A page asks for the liveness state; the background probes the native host
+  // and answers with whether the DM Ultra GUI window exists.
+  for (const listener of messageListeners) {
+    listener({ action: 'dmultraState?' }, { tab: { id: 5 } });
+  }
+  const state = pageMessages.find((m) => m.action === 'dmultraState');
+  assert.ok(state, 'the page is told DM Ultra is loaded');
+  assert.equal(state.loaded, true);
+});

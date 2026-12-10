@@ -15,6 +15,47 @@ function send(msg) {
     }
   });
 }
+// ---------------------------------------------------------------------------
+// DM Ultra liveness. A download click is only taken over when the DM Ultra GUI
+// is actually running; otherwise the page must be left alone so the browser
+// downloads the file normally instead of losing it. The native host answers a
+// lightweight "probe" with whether its main window exists. The result is cached
+// and pushed to every page so the content script can decide synchronously.
+// ---------------------------------------------------------------------------
+let dmultraLoaded = false;
+let dmultraLoadedAt = 0;
+let probing = false;
+const PROBE_FRESH_MS = 5000;
+
+function broadcastDmultraState() {
+  if (!chrome.tabs || !chrome.tabs.query) return;
+  chrome.tabs.query({}, (tabs) => {
+    for (const t of tabs) {
+      chrome.tabs.sendMessage(t.id, { action: 'dmultraState', loaded: dmultraLoaded }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
+  });
+}
+
+function probeDmultra(force) {
+  if (probing) return;
+  if (!chrome.runtime || typeof chrome.runtime.sendNativeMessage !== 'function') return;
+  if (!force && Date.now() - dmultraLoadedAt < PROBE_FRESH_MS) return;
+  probing = true;
+  chrome.runtime.sendNativeMessage(HOST, { action: 'probe' }, (resp) => {
+    probing = false;
+    if (chrome.runtime.lastError) {
+      // Native host unreachable: treat DM Ultra as not loaded so the browser
+      // downloads normally instead of the click being swallowed.
+      dmultraLoaded = false;
+    } else {
+      dmultraLoaded = !!(resp && resp.guiRunning);
+    }
+    dmultraLoadedAt = Date.now();
+    broadcastDmultraState();
+  });
+}
 chrome.runtime.onMessage.addListener((msg, sender) => {
   // Forward video overlay updates directly to the native host.
   if (msg && msg.action === 'videoOverlay') {
@@ -491,9 +532,13 @@ function ensureContextMenus() {
     }
   });
 }
-chrome.runtime.onInstalled.addListener(ensureContextMenus);
+function onBrowserReady() {
+  ensureContextMenus();
+  probeDmultra(true);
+}
+chrome.runtime.onInstalled.addListener(onBrowserReady);
 if (chrome.runtime.onStartup && chrome.runtime.onStartup.addListener) {
-  chrome.runtime.onStartup.addListener(ensureContextMenus);
+  chrome.runtime.onStartup.addListener(onBrowserReady);
 }
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'dmultra-link' && info.linkUrl &&
@@ -509,6 +554,21 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
   if (info.menuItemId === 'dmultra-video') {
     requestFromPage('grabVideos', tab);
+  }
+});
+
+// A page asks whether DM Ultra is running (on load and periodically) so its
+// click handler can decide whether to take a download over or let the browser
+// download normally. Answer with the cached state; a stale cache triggers a
+// fresh probe whose result is broadcast to every page.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.action === 'dmultraState?') {
+    probeDmultra(false);
+    if (sender.tab && sender.tab.id != null) {
+      chrome.tabs.sendMessage(sender.tab.id, { action: 'dmultraState', loaded: dmultraLoaded }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   }
 });
 
