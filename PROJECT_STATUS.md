@@ -12,7 +12,7 @@ Resume order for a new conversation (do not ask the user to re-explain the proje
    history (it is the source of truth for what shipped; `PARITY_PLAN.md` checkboxes
    are stale for phases 2-8).
 
-Last checkpoint: 2026-12-08 13:46 - v0.092 released: fixed v0.091 regression (Waterfox/Firefox overlay never appeared); restored visible_browser_contains fallback + 5 sample points; rust 66/66 ext 18/18; deployed, tagged, pushed, zipped [git e39536a master, dirty=1, VERSION 0.092]
+Last checkpoint: 2026-12-09 23:13 - v0.093 released: download clicks only taken over when DM Ultra is running (graceful browser fallback); liveness probe in nmh/browser host_loop + background broadcast + content gate; rust 66/66 ext 21/21; deployed, tagged, pushed, zipped [git cff244b master, dirty=3, VERSION 0.093]
 Refresh: `.\checkpoint.ps1 save -Note "what just changed"`
 Briefing: `.\checkpoint.ps1 status`
 Self-check: `.\checkpoint.ps1 verify` (fails if a memory file is missing, thin or stale)
@@ -63,7 +63,7 @@ no plugins, no BitTorrent, no eD2K, no accounts, no API service. Two binaries:
 | Git | On `master`, reached with `git checkout --ignore-other-worktrees master`: the branch was locked to the stale `C:/dmultra/unused` worktree, which is why HEAD was detached. v0.086 release commit `d18581b`, tag `v0.086`; earlier tags `v0.080`..`v0.085`. `unused/` and `reference/` are ignored (D-019); the eight `test-*.ps1` scripts are tracked. Remote `https://github.com/junkyinny2/dmultra.git`; other branch `tauri-gui` (abandoned non-egui GUI). |
 | Release zips | `C:\dmultra\unused\releases\dmultra-v0.074-20261119.zip` .. `dmultra-v0.086-20261202.zip` - each the source tree plus both exes under a `dmultra-vX.YYY/` folder. `dmultra-v0.086-20261202.zip` has 111 entries (built from tag `v0.086`); both exes match the deployed files (SHA256 `3BB59F4D...` and `1F1FC38E...`). |
 | Deployed browser integration | `C:\dmultra\browser-extension\` (`content.js` 35,074 B with the v0.093 liveness gate; `background.js` 21,333 B with the v0.093 probe/broadcast; `manifest.json` 0.28.10) plus `dmultra-chrome.zip/.crx` and `dmultra-firefox.xpi`, regenerated on 2026-12-09 by running `C:\dmultra\dmultra.exe browser`. The Chrome-loaded copy at `C:\Users\Stewball\Downloads\browser-extension` was refreshed to the same 0.28.10 files by `sync_installed_extension_copies`; the browser still needs one `chrome://extensions` -> Reload to run the new service worker + content script. |
-| Published | Pushed 2026-12-02: `origin/master` contains the v0.084..v0.086 releases plus their docs, and the tags `v0.080`..`v0.086` are on GitHub. Proof: `git --no-pager ls-remote --heads --tags origin` lists `refs/tags/v0.086`. |
+| Published | Pushed 2026-12-09: `origin/master` is `cff244b` (the v0.093 release) and tag `v0.093` is on GitHub. Proof: `git --no-pager ls-remote --heads --tags origin` lists `refs/tags/v0.093`. |
 
 ## 4. Architecture (25 modules, `src/`, line counts as of 2026-11-18)
 
@@ -279,6 +279,7 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
   work is mid-flight.
 
 <!-- CHECKPOINT:BEGIN -->
+- 2026-12-09 23:13 | git cff244b master dirty=3 | v0.093 released: download clicks only taken over when DM Ultra is running (graceful browser fallback); liveness probe in nmh/browser host_loop + background broadcast + content gate; rust 66/66 ext 21/21; deployed, tagged, pushed, zipped
 - 2026-12-08 13:46 | git e39536a master dirty=1 | v0.092 released: fixed v0.091 regression (Waterfox/Firefox overlay never appeared); restored visible_browser_contains fallback + 5 sample points; rust 66/66 ext 18/18; deployed, tagged, pushed, zipped
 - 2026-12-08 13:55 | git fcf96df master dirty=0 | v0.092 released: fixed v0.091 regression (Waterfox/Firefox overlay never appeared - restored visible_browser_contains fallback, 5 sample points); rust 66/66 ext 18/18; deployed + tagged + pushed
 - 2026-12-08 13:29 | git 86ca40c master dirty=1 | v0.091 released: overlay pill occlusion-gated + auto-hides until hovered (D-034); tagged v0.091, pushed to origin, zip created
@@ -298,7 +299,6 @@ Full suite green; both exes built and deployed. Proof commands are in `TASKS.md`
 - 2026-11-30 | master dirty=0 | v0.080 released: queue export/import + ordering; PARITY_PLAN re-synced with PROGRESS.md; README RSS/feature drift fixed; 34/34 tests; tagged + zipped
 - 2026-11-24 22:17 | git 6835203 master dirty=2 | v0.079 released: real UIA taskbar button removed with ITaskbarList::DeleteTab; transition 11/11 and modes 16/16; tagged, pushed and zipped
 - 2026-11-24 21:45 | git 428bb63 master dirty=0 | v0.078 tray-only transition verified end to end: new test-tray-only-transition.ps1 8/8 and minimize-modes 16/16 against the release-zip binaries; deployed hashes re-verified; no new version needed
-- 2026-11-19 20:24 | git 88191aa master dirty=0 | v0.077 released: a taskbar-button click on a parked main window shows it again (D-023); test-single-instance.ps1 and test-window-drag-profile.ps1 proven wrong rather than the app and fixed; every suite re-measured green on the deployed 0.077; tagged, pushed and zipped
 <!-- CHECKPOINT:END -->
 
 
