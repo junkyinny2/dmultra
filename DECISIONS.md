@@ -390,6 +390,22 @@ not show the pill above a non-browser window; if the button "isn't showing" whil
 browser is up, the video is genuinely covered or the heartbeat is stale - check
 `pending\overlay.json` and the `fg_exe=` OVERLAY log lines before relaxing D-034.
 
+### D-035 A download click is only taken over when the DM Ultra GUI is running - locked (2026-12-09)
+The content script intercepted every download-link click with `preventDefault()` and
+handed the URL to the native host, so when DM Ultra was not running the browser's own
+download was cancelled and nothing downloaded at all - the user had to launch DM Ultra
+first for any download to happen. The click handler now consults a cached liveness flag
+(`dmultraLoaded`) and only intercepts when it is true; otherwise the click is left alone
+and the browser downloads the file normally. The flag is kept fresh by the service
+worker, which probes the native host (`{"action":"probe"}` -> `{"ok":true,"guiRunning":<bool>}`,
+answered by `gui_running()` in both `nmh.rs` and `browser::host_loop`) and broadcasts the
+result to every page; the content script re-asks on load and every 10 s. A probe that
+cannot reach the host is treated as "not loaded" so the browser always falls back.
+Consequence: never call `preventDefault()` on a download click unconditionally - the
+handoff must be gated on the liveness probe, or a closed DM Ultra silently swallows the
+download. The context-menu "Download with DM Ultra" stays unconditional (it is an
+explicit user choice and the host auto-launches the GUI for it).
+
 ## How to add a decision
 
 Append a heading `### D-0NN <title> - locked | open | superseded by D-0MM`, then the

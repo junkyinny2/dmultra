@@ -1,5 +1,35 @@
 # DM Ultra - Progress log
 
+## v0.093 (released 2026-12-09)
+- User report: with DM Ultra closed, clicking a download link lost the download - the
+  browser's own download was cancelled and nothing downloaded unless DM Ultra had been
+  launched first.
+- Root cause: `content.js` called `preventDefault()` on **every** download-link click
+  and handed the URL to the native host unconditionally, so the browser's download was
+  always swallowed; the handoff only worked if DM Ultra was already up.
+- Fix: a liveness gate. `src/nmh.rs` and `src/browser.rs` (`host_loop`) answer a new
+  `probe` action with `{"ok":true,"guiRunning":<bool>}` from `gui_running()` (the
+  EnumWindows check for the "DM Ultra"/"DM Ultra v*" window) - no pending file, no
+  auto-launch. `background.js` caches the state, probes the host on install/startup and
+  on a page's `dmultraState?` request, and broadcasts `{action:'dmultraState', loaded}`
+  to every tab; an unreachable host is treated as "not loaded" so the browser always
+  falls back. `content.js` caches `dmultraLoaded`, re-asks on load and every 10 s, and
+  only intercepts a download click when DM Ultra is actually running; otherwise the
+  click is left alone and the browser downloads normally. The context-menu "Download
+  with DM Ultra" stays unconditional (explicit user choice; the host auto-launches the
+  GUI for it). D-035.
+- Tests: 3 new content tests (not-loaded fallback, takes-over-when-up, harness
+  liveness) + 1 background probe test; Rust **66/66**, extension **21/21**.
+- Proof: a native-messaging `probe` frame into the deployed `dmultra-nmh.exe` returns
+  `guiRunning:false` with the GUI down, `true` with it running, `false` again after it
+  is stopped.
+- Release: VERSION 0.093, package 0.28.10, both exes deployed to `C:\dmultra` (the
+  `ALL APPLICATION PACKAGES` grants re-applied after the overwrite), `dmultra.exe
+  browser` regenerated the extension + NM manifests, tagged `v0.093`, zipped as
+  `C:\dmultra\dmultra-v0.093.zip`. NOTE: the binaries were built with the in-progress
+  `src/overlay.rs` quality-grouping work present in the working tree (uncommitted, not
+  part of the v0.093 tag).
+
 ## v0.090 (released 2026-12-04)
 - User report: the Waterfox/Firefox extension must work "just like the Chrome one".
   Diagnosis: Chrome's loaded copy self-heals at every GUI start

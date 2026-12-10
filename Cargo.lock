@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "dmultra"
-version = "0.28.9"
+version = "0.28.10"
 dependencies = [
  "aes",
  "anyhow",

@@ -7,6 +7,13 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 ## Unreleased
 
+- 2026-12-09 browser (v0.093): a download-link click is only taken over when DM Ultra is
+  actually running. The content script used to `preventDefault()` every download link and
+  hand it to the native host, so with DM Ultra closed the browser's own download was
+  cancelled and nothing downloaded at all; now the click is left alone (the browser
+  downloads normally) unless a liveness probe confirms the DM Ultra GUI window exists.
+  The service worker probes the host (`probe` -> `guiRunning`) and broadcasts the state;
+  the content script re-asks on load and every 10 s. Rust 66/66, ext 21/21.
 - 2026-12-08 overlay (v0.092): fixed the v0.091 regression where the "Download this
   video" pill never appeared in Waterfox/Firefox - the occlusion gating had deleted
   the `visible_browser_contains()` fallback, so a heartbeat was rejected whenever a
@@ -38,6 +45,7 @@ in version X". Newest first. Status column: `released` = tagged and published,
 
 | Version | Status | Headline |
 |---|---|---|
+| v0.093 | tagged + zip | A download-link click is only taken over when DM Ultra is running: the content script no longer `preventDefault()`s every download link unconditionally (which cancelled the browser's download and lost it whenever DM Ultra was closed, forcing the user to launch DM Ultra first). A liveness probe (`{"action":"probe"}` -> `guiRunning`, answered by `gui_running()` in `nmh.rs` and `browser::host_loop`) gates the handoff; the service worker caches/broadcasts the state and the content script re-asks on load + every 10 s, so the browser downloads normally when DM Ultra is down and DM Ultra takes over when it is up. Rust 66/66, ext 21/21. |
 | v0.092 | tagged + zip | Fixed the v0.091 regression: the "Download this video" pill never appeared in Waterfox/Firefox because the occlusion gating deleted the `visible_browser_contains()` fallback - any heartbeat was rejected while a non-browser window (the terminal) sat over or near the video rect (`hidden: video ... not visible within a browser; fg_exe=Some("opencode.exe")` in the log). The fallback is restored (any visible, non-iconic browser window whose rect contains the video), sample points grew 3 -> 5, and the v0.091 auto-hide-until-hovered behaviour is unchanged. Rust 66/66, ext 18/18; Waterfox's installed xpi verified byte-identical to the embedded 0.28.9 package. |
 | v0.090 | tagged + zip | The Waterfox/Firefox extension copy now self-updates exactly like Chrome's: `sync_installed_extension_copies` also parses `%APPDATA%\Mozilla\Firefox` and `%APPDATA%\Waterfox` `profiles.ini` and rewrites each profile's installed `dmultra@dmultra.local.xpi` from the binary's embedded MV2 package when it differs, so a DM Ultra release can never leave Waterfox/Firefox running older scripts (the staleness that made Chrome's copy self-heal in v0.083, D-029). Proven: a deliberately staled Waterfox xpi was refreshed by `dmultra browser` and came back byte-identical to the fresh build. Package 0.28.8; Rust 61/61 (2 new profiles.ini tests), ext 17/17. |
 | v0.089 | tagged + zip | HLS AES-128 encrypted segments download (key cache, concurrent fetch/decrypt/append, new `aes` crate); DASH rewritten with a real manifest parser (BaseURL, representations, `$Number$`/`$Time$` templates, segment timelines); the overlay heartbeat now survives tray minimisation (dedicated poller thread) and hit-tests the real browser window; the extension detects MSE/blob players via Resource Timing, click links queue through the panel, and a `dmDebug` channel logs content-script state to `pending\dm-debug.log`; Firefox/Waterfox NM registry paths fixed. Rust 59/59 (was 45), ext 17/17. |

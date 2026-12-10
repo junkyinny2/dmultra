@@ -6,6 +6,37 @@ per-version detail. Add new work under **Todo**, newest P0 first.
 
 ## Done
 
+### v0.093 - a download click is only taken over when DM Ultra is running (done 2026-12-09)
+
+- [x] User report: with DM Ultra closed, clicking a download link lost the download -
+      the browser's own download was cancelled and nothing downloaded unless DM Ultra
+      had been launched first.
+- [x] Root cause: `content.js` called `preventDefault()` on **every** download-link
+      click and handed the URL to the native host unconditionally, so the browser's
+      download was always swallowed; the handoff only worked if DM Ultra was already up.
+- [x] `src/nmh.rs` + `src/browser.rs` (`host_loop`): a `probe` action replies
+      `{"ok":true,"guiRunning":<bool>}` from `gui_running()` (the EnumWindows check for
+      the "DM Ultra"/"DM Ultra v*" window) - no pending file, no auto-launch.
+- [x] `browser-extension/background.js`: caches the liveness state, probes the host on
+      install/startup and on a page's `dmultraState?` request, and broadcasts
+      `{action:'dmultraState', loaded}` to every tab; an unreachable host is treated as
+      "not loaded" so the browser always falls back.
+- [x] `browser-extension/content.js`: caches `dmultraLoaded`, re-asks on load and every
+      10 s, and only `preventDefault()`s + forwards a download click when DM Ultra is
+      actually running; otherwise the click is left alone and the browser downloads
+      normally. The context-menu "Download with DM Ultra" stays unconditional.
+- [x] Tests: 3 new content tests (not-loaded fallback, takes-over-when-up, harness
+      liveness) + 1 background probe test; Rust **66/66**, extension **21/21**.
+- [x] Live proof: a native-messaging `probe` frame into the deployed `dmultra-nmh.exe`
+      returns `guiRunning:false` with the GUI down, `true` with it running, `false`
+      again after it is stopped.
+- [x] Release: VERSION 0.093, package 0.28.10, both exes deployed to `C:\dmultra`
+      (ACL grants re-applied), `dmultra.exe browser` regenerated the extension + NM
+      manifests, tagged `v0.093`, zipped as `C:\dmultra\dmultra-v0.093.zip`.
+- [ ] Human step: `chrome://extensions` -> Reload so the browser runs the new
+      content/background scripts; then confirm a download-link click downloads normally
+      with DM Ultra closed and is taken over only when DM Ultra is running.
+
 ### v0.090 - the Waterfox/Firefox extension copy self-updates like Chrome's (done 2026-12-04)
 
 - [x] User report: the Waterfox/Firefox extension must work just like the Chrome one.
